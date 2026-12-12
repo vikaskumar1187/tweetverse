@@ -1,4 +1,4 @@
-# Tweetverse 1.7.2
+# Tweetverse 1.7.3
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 

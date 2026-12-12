@@ -5,7 +5,7 @@ import {changeRecord, dispositionOf, ingest, sortNewest, starterAccountUpdates, 
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
 import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl, XSignInRequired} from './x-reader.mjs';
 
-import {categoryChange, childPath, findTopicRecords, inTopic, maxPathDepth, topicPaths, withParents} from './topics.mjs';
+import {categoryChange, childPath, findTopicRecords, inTopic, matchingCategory, maxPathDepth, topicPaths, withParents} from './topics.mjs';
 import {deleteLocalDraft, importLocalDrafts, listLocalDrafts, makeSeries, saveLocalDraft, seriesMarkdown} from './series.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -357,9 +357,32 @@ function render() {
   $('#more').hidden = limit >= visible.length;
   $('#refresh').textContent = refreshing ? 'Refreshing…' : view === 'bookmarks' ? 'Refresh bookmarks'
     : view === 'inbox' && topic ? `Refresh ${topic}` : 'Refresh inbox';
-  $('#records').replaceChildren(...(visible.length
-    ? visible.slice(0, limit).map(record => renderRecord(record, visibleExcerpts.get(record.id)))
-    : [element('p', byTopic ? 'No matches in Tweetverse. Try a broader topic or refresh your inbox to bring in recent posts.' : query || person || topic || hasDateRange ? 'No posts match these filters.' : view === 'inbox' && people.length ? 'Your accounts are ready. Refresh the inbox to load their posts.' : emptyMessages[view], 'empty')]));
+  const list = $('#records');
+  if (visible.length) {
+    list.replaceChildren(...visible.slice(0, limit).map(record => renderRecord(record, visibleExcerpts.get(record.id))));
+    return;
+  }
+  if (query.trim()) {
+    const empty = element('div', '', 'empty');
+    empty.append(element('p', 'No collected posts match this search.'));
+    const suggestion = view === 'inbox' ? matchingCategory(query, categories) : '';
+    if (suggestion) empty.append(action(`Browse category: ${suggestion}`, async () => {
+      $('#query').value = '';
+      $('#person').value = '';
+      $('#topic').value = suggestion;
+      $('#topic').dispatchEvent(new Event('input'));
+    }));
+    empty.append(action('Clear search', async () => {
+      $('#query').value = '';
+      $('#query').dispatchEvent(new Event('input'));
+      $('#query').focus();
+    }));
+    list.replaceChildren(empty);
+    return;
+  }
+  list.replaceChildren(element('p', person || topic || hasDateRange ? 'No collected posts match these filters.'
+    : view === 'inbox' && people.length ? 'Refresh the inbox to load recent posts from your accounts.' : emptyMessages[view], 'empty'));
+
 }
 
 function accountsForCategory(topic) {

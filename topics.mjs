@@ -32,6 +32,21 @@ export function topicPaths(values) {
   return [...new Set(paths.map(parts => parts.join(' → ')))];
 }
 
+export function matchingCategory(query, categories) {
+  const term = normalize(query);
+  if (!term) return '';
+  const exact = categories.find(category => normalize(category) === term);
+  if (exact) return exact;
+  const suggestions = categories.filter(category => {
+    const label = normalize(category);
+    if (label.length !== term.length) return false;
+    const index = term.split('').findIndex((character, position) => character !== label[position]);
+    return index >= 0 && term.slice(index + 2) === label.slice(index + 2)
+      && term[index] === label[index + 1] && term[index + 1] === label[index];
+  });
+  return suggestions.length === 1 ? suggestions[0] : '';
+}
+
 export function childPath(parent, name) {
   if (!name.trim() || /[,→>/]/u.test(name)) {
     throw new Error('Enter a single name without commas or path separators.');

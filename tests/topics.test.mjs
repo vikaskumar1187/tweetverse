@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {categoryChange, childPath, findTopicRecords, inTopic, topicPaths, withParents} from '../topics.mjs';
+import {categoryChange, childPath, findTopicRecords, inTopic, matchingCategory, topicPaths, withParents} from '../topics.mjs';
 
 const records = [
   {id:'1', handle:'ada', topics:['go → concurrency'], posts:[{text:'Bounded workers'}, {text:'Use backpressure when the queue fills.'}], disposition:'liked'},
@@ -68,4 +68,10 @@ test('inline and sidebar topic names create the same nested path', () => {
   assert.equal(childPath('', 'Systems'), 'systems');
   assert.throws(() => childPath('lang', 'Go/Interfaces'), /single name/);
   assert.throws(() => childPath('a → b → c → d → e → f → g → h', 'i'), /up to 8 levels/);
+});
+
+test('empty post searches can suggest the intended account category', () => {
+  assert.equal(matchingCategory('system deisgn', ['system design', 'go']), 'system design');
+  assert.equal(matchingCategory(' SYSTEM DESIGN ', ['system design']), 'system design');
+  assert.equal(matchingCategory('system', ['system design']), '');
 });
