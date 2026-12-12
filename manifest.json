@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Tweetverse",
+  "version": "1.5.0",
+  "description": "Save X posts and threads into a searchable collection of people and topics.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "optional_host_permissions": [
+    "https://x.com/*",
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_popup": "capture.html",
+    "default_title": "Save to Tweetverse"
+  }
+}

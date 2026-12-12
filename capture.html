@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Save to Tweetverse</title><link rel="stylesheet" href="style.css"></head>
+<body class="popup">
+<header><h1>Tweetverse</h1><a href="shelf.html" target="_blank">Open shelf ↗</a></header>
+<p id="status" role="status"></p>
+<form id="capture" hidden>
+  <fieldset><legend>Posts to save</legend><label>Filter loaded posts<input id="filter" type="search" placeholder="Text or @handle"></label><div id="choices"></div></fieldset>
+  <label>Topics<input name="topics" placeholder="Go, system design"></label>
+  <label>Note<textarea name="note" rows="2" placeholder="Why is this worth keeping?"></textarea></label>
+  <button>Save to shelf</button>
+</form>
+<script type="module" src="capture.mjs"></script>
+</body>
+</html>

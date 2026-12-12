@@ -1,0 +1,871 @@
+import {extensionApi} from './webextension.mjs';
+import {element, external, getAll, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
+
+import {changeRecord, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from './feed.mjs';
+import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
+import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl} from './x-reader.mjs';
+
+import {categoryChange, findTopicRecords, inTopic, topicPaths, withParents} from './topics.mjs';
+import {makeSeries, seriesMarkdown} from './series.mjs';
+
+const $ = selector => document.querySelector(selector);
+const controls = ['#query', '#person', '#topic'].map($);
+const status = $('#status');
+let records = [];
+let visible = [];
+let people = [];
+let categories = [];
+let explicitCategories = [];
+let editingCategory = '';
+let view = 'inbox';
+let limit = 30;
+let refreshing = false;
+let inboxCategory = '';
+let refreshTimes = {};
+let restoredPreferences = false;
+const titles = {topics: 'Find by topic', inbox: 'Inbox', liked: 'My Feed', bookmarks: 'X Bookmarks', skipped: 'Skipped', archived: 'Archive'};
+const emptyMessages = {
+  inbox: 'Add an account to see its recent posts.',
+  liked: 'Like an inbox post or add an X link to start your feed.',
+  bookmarks: 'Refresh bookmarks to review recent items from your X account.',
+  skipped: 'Skipped posts appear here so you can recover them.',
+  archived: 'Archived posts appear here.'
+};
+
+function report(error) {
+  status.textContent = error.message;
+}
+
+function selectOptions(control, label, values) {
+  const previous = control.value;
+  control.replaceChildren(new Option(label, ''), ...values.map(value => new Option(value, value)));
+  if (values.includes(previous)) control.value = previous;
+}
+
+function action(label, callback) {
+  const button = element('button', label, 'secondary');
+  button.type = 'button';
+  button.addEventListener('click', () => callback().catch(report));
+  return button;
+}
+
+function setDisposition(record, disposition) {
+  return changeRecord(record.id, current => ({...current, disposition, archived: disposition === 'archived'}));
+}
+
+function postContent(post, originalUrl) {
+  const content = element('div', '', 'post-content');
+  const body = element('p', '', 'post-text');
+  const links = new Map((post?.links ?? []).filter(link => link.label && safePostUrl(link.url)).map(link => [link.label, link.url]));
+  let remaining = post?.text || '';
+  const used = new Set();
+  while (remaining) {
+    const raw = /https:\/\/[^\s<>]+/.exec(remaining);
+    let index = raw?.index ?? Infinity;
+    let label = raw?.[0]?.replace(/[.,!?;:)]+$/, '') ?? '';
+    let url = safePostUrl(label);
+    for (const [candidate, target] of links) {
+      const offset = remaining.indexOf(candidate);
+      if (offset >= 0 && (offset < index || (offset === index && candidate.length >= label.length))) {
+        index = offset;
+        label = candidate;
+        url = target;
+      }
+    }
+    if (!label || !Number.isFinite(index)) {
+      body.append(document.createTextNode(remaining));
+      break;
+    }
+    body.append(document.createTextNode(remaining.slice(0, index)));
+    if (url) {
+      body.append(external(label, url));
+      used.add(url);
+    } else body.append(document.createTextNode(label));
+    remaining = remaining.slice(index + label.length);
+  }
+  if (body.childNodes.length) content.append(body);
+  for (const [label, url] of links) {
+    if (!used.has(url)) content.append(external(label, url));
+  }
+  const images = element('div', '', 'post-media');
+  for (const attachment of post?.media ?? []) {
+    const url = safePostUrl(attachment.url, true);
+    if (!url) continue;
+    const link = external('', attachment.video ? originalUrl : url);
+    const image = element('img');
+    image.src = url;
+    image.alt = attachment.alt || (attachment.video ? 'Video preview · open on X' : 'Image attached to the post');
+    image.loading = 'lazy';
+    image.referrerPolicy = 'no-referrer';
+    link.append(image);
+    if (attachment.video) link.append(element('span', 'Watch on X', 'media-label'));
+    images.append(link);
+  }
+  if (images.childNodes.length) content.append(images);
+  if (!content.childNodes.length) content.append(external('Open original post on X ↗', originalUrl));
+  return content;
+}
+
+function openReader(record) {
+  const dialog = $('#reader');
+  const content = $('#reader-content');
+  const title = element('h2', 'Thread reader');
+  title.id = 'reader-title';
+  content.replaceChildren(title, external(`Original post by @${record.handle} ↗`, record.url));
+  for (const post of record.posts) {
+    const section = element('section', '', 'reader-post');
+    section.append(external(`@${post.handle}`, post.url), postContent(post, post.url));
+    content.append(section);
+  }
+  if (record.posts.length === 1 || record.posts.some(post => post.truncated)) {
+    const load = action('Load full post and visible replies', async () => {
+      load.disabled = true;
+      try {
+        if (!await requestXAccess()) throw new Error('X access was declined.');
+        const {posts} = await readPage(record.url);
+        const root = posts.find(post => post.id === record.id);
+        if (!root) throw new Error('X did not display the original post.');
+        const thread = threadPosts(posts, root);
+        await changeRecord(record.id, current => mergeRecord(current, root, thread, [], ''));
+        const current = (await extensionApi().storage.local.get(`post:${record.id}`))[`post:${record.id}`];
+        if (dialog.open && content.dataset.id === record.id) {
+          openReader(current);
+          content.append(element('p', thread.length > 1
+            ? 'Showing visible later posts by the same author. Open X for the full conversation.'
+            : root.truncated ? 'X is still showing an excerpt. Open the original for the rest.' : 'Latest post content loaded.', 'muted'));
+        }
+      } catch (error) {
+        if (dialog.open && content.dataset.id === record.id) {
+          content.querySelector('.reader-error')?.remove();
+          const message = element('p', error.message, 'reader-error');
+          message.setAttribute('role', 'status');
+          content.append(message);
+        }
+      } finally {
+        load.disabled = false;
+      }
+    });
+    content.append(load);
+  }
+  content.dataset.id = record.id;
+  if (!dialog.open) dialog.showModal();
+}
+
+function renderRecord(record, excerpt = '') {
+  const card = element('article', '', 'record');
+  const header = element('div', '', 'record-header');
+  const rootPost = record.posts.find(post => post.id === record.id);
+  const identity = element('div', '', 'identity');
+  const avatar = element('span', record.handle.slice(0, 1).toUpperCase(), 'avatar');
+  avatar.setAttribute('aria-hidden', 'true');
+  const avatarUrl = safePostUrl(rootPost?.avatar, true);
+  if (avatarUrl) {
+    const image = element('img');
+    image.src = avatarUrl;
+    image.alt = '';
+    image.loading = 'lazy';
+    image.referrerPolicy = 'no-referrer';
+    avatar.replaceChildren(image);
+  }
+  identity.append(avatar, external(`@${record.handle}`, record.url));
+  const date = rootPost?.date && new Date(rootPost.date);
+  header.append(identity);
+  if (date && Number.isFinite(date.getTime())) header.append(element('span', date.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'}), 'muted'));
+  card.append(header, postContent(rootPost, record.url));
+  if (rootPost?.truncated) card.append(action('Show more', async () => {
+    openReader(record);
+    $('#reader-content').querySelector('button')?.click();
+  }));
+  if (excerpt) {
+    const match = element('div', '', 'topic-match');
+    match.append(element('strong', 'Match inside thread'), element('p', excerpt, 'post-text'));
+    card.append(match);
+  }
+  const tags = element('div', '', 'tags');
+  for (const topic of record.topics) {
+    tags.append(action(topic, async () => {
+      $('#views').querySelector('[data-view=topics]').click();
+      $('#topic').value = topic;
+      render();
+    }));
+  }
+  if (record.topics.length) card.append(tags);
+  if (record.note) card.append(element('p', record.note, 'note'));
+  const edit = element('details');
+  edit.append(element('summary', 'Tag post or add a note'));
+  const form = element('form');
+  const topics = element('input');
+  topics.value = record.topics.join(', ');
+  topics.placeholder = 'Go → Concurrency, System Design';
+  const note = element('textarea');
+  note.value = record.note;
+  const topicsLabel = element('label', 'Topics');
+  topicsLabel.append(topics);
+  const noteLabel = element('label', 'Note');
+  noteLabel.append(note);
+  form.append(topicsLabel, noteLabel, element('button', 'Save changes'));
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    changeRecord(record.id, current => ({...current, topics: topicPaths(topicsFrom(topics.value)), note: note.value.trim()})).catch(report);
+  });
+  edit.append(form);
+  const disposition = dispositionOf(record);
+  const buttons = element('div', '', 'record-actions');
+  if (disposition === 'new' || disposition === 'skipped') {
+    buttons.append(action('Save', () => setDisposition(record, 'liked')));
+  }
+  if (disposition === 'new') buttons.append(action('Ignore', async () => {
+    await setDisposition(record, 'skipped');
+    status.replaceChildren(document.createTextNode('Post ignored. '), action('Undo', async () => {
+      await changeRecord(record.id, current => dispositionOf(current) === 'skipped'
+        ? {...current, disposition: 'new', archived: false} : current);
+      status.textContent = 'Ignore undone.';
+    }));
+  }));
+  if (disposition === 'skipped') buttons.append(action('Undo skip', () => setDisposition(record, 'new')));
+  if (disposition === 'liked') buttons.append(action('Archive', () => setDisposition(record, 'archived')));
+  if (disposition === 'archived') buttons.append(action('Restore', () => setDisposition(record, 'liked')));
+  buttons.append(action(record.posts.length > 1 ? `Read thread · ${record.posts.length}` : 'Read', async () => openReader(record)));
+  buttons.append(action('Add to series', async () => {
+    addSeriesRecords([record]);
+    openSeries();
+  }));
+  buttons.append(external('View on X ↗', record.url));
+  card.append(buttons, edit);
+  return card;
+}
+
+function render() {
+  $('#topic-title').textContent = view === 'inbox' ? 'Category' : 'Topic';
+  const options = categories;
+  selectOptions($('#topic'), view === 'inbox' ? 'All categories' : 'All topics', [...new Set(options)].sort());
+  if (view === 'inbox' && [...$('#topic').options].some(option => option.value === inboxCategory)) {
+    $('#topic').value = inboxCategory;
+  }
+  const [query, person, topic] = controls.map(control => control.value);
+  const from = $('#date-from').value;
+  const through = $('#date-to').value;
+  const hasDateRange = from || through;
+  const dated = record => !hasDateRange || record.posts.some(post => {
+    const date = post.date?.slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') && (!from || date >= from) && (!through || date <= through);
+  });
+  const followed = new Set(accountsForCategory(topic).map(account => account.handle));
+  const byTopic = view === 'topics';
+  const hits = byTopic ? findTopicRecords(records.filter(record => matches(record, '', person, '')), query, $('#result-kind').value, topic) : [];
+  const excerpts = new Map(hits.map(hit => [hit.record.id, hit.excerpt]));
+  const showReviewed = $('#show-reviewed').checked;
+  visible = byTopic ? hits.map(hit => hit.record) : records.filter(record => withinView(record, view)
+    && (view !== 'bookmarks' || showReviewed || !['skipped', 'archived'].includes(dispositionOf(record)))
+    && (view !== 'inbox' || record.creators.some(handle => followed.has(handle)))
+    && (view === 'inbox' || inTopic(record.topics, topic))
+    && matches(record, query, person, ''));
+  visible = visible.filter(dated);
+  const refreshScope = view === 'bookmarks' ? 'bookmarks' : view === 'inbox' ? `inbox:${topic}` : '';
+  const last = refreshTimes[refreshScope];
+  $('#last-refresh').hidden = !last;
+  $('#last-refresh').textContent = last ? `Last refreshed ${new Date(last).toLocaleString()}` : '';
+  $('#count').textContent = `${visible.length} ${visible.length === 1 ? 'post' : 'posts'}`;
+  $('#heading').textContent = titles[view];
+  $('#topic-scope').hidden = !byTopic;
+  const publicQuery = query.trim() || topic.replace(' → ', ' ');
+  const publicLink = $('#search-on-x');
+  publicLink.hidden = !byTopic || !publicQuery;
+  if (publicQuery) {
+    const url = new URL('https://x.com/search');
+    url.searchParams.set('q', publicQuery);
+    publicLink.href = url.href;
+  }
+  $('#result-kind-label').hidden = !byTopic;
+  $('#refresh').hidden = !['inbox', 'bookmarks'].includes(view);
+  $('#fetch-options').hidden = view !== 'inbox';
+  $('#open-bookmarks').hidden = view !== 'bookmarks';
+  $('#show-reviewed-label').hidden = view !== 'bookmarks';
+  $('#add-filtered').disabled = !visible.length;
+  $('#export').hidden = view !== 'liked' || !visible.length;
+  $('#more').hidden = limit >= visible.length;
+  $('#refresh').textContent = refreshing ? 'Refreshing…' : view === 'bookmarks' ? 'Refresh bookmarks'
+    : view === 'inbox' && topic ? `Refresh ${topic}` : 'Refresh inbox';
+  $('#records').replaceChildren(...(visible.length
+    ? visible.slice(0, limit).map(record => renderRecord(record, excerpts.get(record.id)))
+    : [element('p', byTopic ? 'No matches in Tweetverse. Try a broader topic or refresh your inbox to bring in recent posts.' : query || person || topic || hasDateRange ? 'No posts match these filters.' : view === 'inbox' && people.length ? 'Your accounts are ready. Refresh the inbox to load their posts.' : emptyMessages[view], 'empty')]));
+}
+
+function accountsForCategory(topic) {
+  const exact = topic.includes(' → ');
+  return people.filter(account => exact ? account.topics.includes(topic) : inTopic(account.topics, topic));
+}
+
+function resetCategoryForm() {
+  editingCategory = '';
+  $('#category-form').reset();
+  $('#category-submit').textContent = 'Add category';
+  $('#category-cancel').hidden = true;
+}
+
+function renderCategories() {
+  const form = $('#category-form');
+  selectOptions(form.elements.parent, 'No parent', categories.filter(category => !category.includes(' → ') && category !== editingCategory));
+  $('#category-list').replaceChildren(...categories.map(category => {
+    const item = element('li');
+    item.append(element('span', category));
+    const buttons = element('div', '', 'account-actions');
+    buttons.append(action('Edit', async () => {
+      editingCategory = category;
+      renderCategories();
+      const parts = category.split(' → ');
+      form.elements.name.value = parts.at(-1);
+      form.elements.parent.value = parts.length > 1 ? parts[0] : '';
+      $('#category-submit').textContent = 'Save category';
+      $('#category-cancel').hidden = false;
+      form.elements.name.focus();
+    }), action('Delete', async () => {
+      if (!window.confirm(`Delete “${category}” and its subcategories? Links to these categories will be removed. Accounts, posts and drafts will remain.`)) return;
+      await navigator.locks.request('tweetverse-catalog', async () => {
+        await extensionApi().storage.local.set(categoryChange(await getAll(), category, ''));
+      });
+      resetCategoryForm();
+      $('#category-status').textContent = 'Category deleted.';
+    }));
+    item.append(buttons);
+    return item;
+  }));
+}
+
+$('#category-cancel').addEventListener('click', () => {
+  resetCategoryForm();
+  renderCategories();
+});
+$('#category-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const name = form.elements.name.value.trim().toLowerCase();
+  const parent = form.elements.parent.value;
+  const original = editingCategory;
+  const status = $('#category-status');
+  const button = $('#category-submit');
+  const destination = parent ? `${parent} → ${name}` : name;
+  button.disabled = true;
+  try {
+    if (!name || /[,→>]/u.test(name)) throw new Error('Enter a name without commas or arrows.');
+    await navigator.locks.request('tweetverse-catalog', async () => {
+      const entries = await getAll();
+      const all = withParents([...(entries.categories ?? []), ...Object.entries(entries)
+        .filter(([key]) => key.startsWith('person:') || key.startsWith('post:')).flatMap(([, record]) => record.topics ?? [])]);
+      if (parent && (!all.includes(parent) || parent === original || all.some(label => original && label.startsWith(`${original} → `)))) {
+        throw new Error('Move this category’s children before placing it under a parent.');
+      }
+      if (destination !== original && all.includes(destination)) throw new Error('That category already exists.');
+      const changes = original ? categoryChange(entries, original, destination) : {categories: entries.categories ?? []};
+      changes.categories = [...new Set([...changes.categories, destination])];
+      await extensionApi().storage.local.set(changes);
+    });
+    resetCategoryForm();
+    status.textContent = original ? 'Category updated.' : 'Category added.';
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+let refreshVersion = 0;
+async function refresh() {
+  const version = ++refreshVersion;
+  const entries = Object.entries(await getAll());
+  if (version !== refreshVersion) return;
+  records = entries.filter(([key]) => key.startsWith('post:')).map(([, value]) => value)
+    .sort(sortNewest);
+  people = entries.filter(([key]) => key.startsWith('person:')).map(([, value]) => value)
+    .sort((a, b) => a.handle.localeCompare(b.handle));
+  const settings = Object.fromEntries(entries);
+  refreshTimes = settings['ui:refresh-times'] ?? {};
+  if (!restoredPreferences) {
+    inboxCategory = settings['ui:inbox-category'] ?? '';
+    restoredPreferences = true;
+  }
+  explicitCategories = entries.find(([key]) => key === 'categories')?.[1] ?? [];
+  categories = withParents([...explicitCategories, ...people.flatMap(account => account.topics), ...records.flatMap(record => record.topics)]);
+  renderCategories();
+  $('#people').replaceChildren(...people.map(person => {
+    const row = element('div', '', 'person');
+    const details = element('div');
+    details.append(external(`@${person.handle}`, `https://x.com/${person.handle}`));
+    if (person.topics.length) details.append(element('p', person.topics.join(', '), 'muted'));
+    const button = action('Remove', () => remove(`person:${person.handle}`));
+    button.setAttribute('aria-label', `Remove @${person.handle}`);
+    const edit = action('Edit', async () => {
+      useAccount(person.handle);
+    });
+    const actions = element('div', '', 'account-actions');
+    actions.append(edit, button);
+    row.append(details, actions);
+    return row;
+  }));
+  $('#account-categories').replaceChildren(...categories.map(category => new Option(category, category)));
+  selectOptions($('#person'), 'All people', [...new Set([...people.map(account => account.handle), ...records.flatMap(record => [record.handle, ...record.posts.map(post => post.handle)])])].sort());
+  render();
+}
+
+function useAccount(handle) {
+  const form = $('#follow');
+  const existing = people.find(account => account.handle === handle);
+  form.elements.handle.value = handle;
+  form.elements.topics.value = existing?.topics.join(', ') ?? ($('#topic').value && view === 'inbox' ? $('#topic').value : '');
+  form.elements.topics.focus();
+}
+
+$('#account-search').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const query = new FormData(form).get('query').trim();
+  const button = form.querySelector('button');
+  const status = $('#account-search-status');
+  const results = $('#account-results');
+  results.hidden = true;
+  results.replaceChildren();
+  button.disabled = true;
+  status.textContent = 'Searching X accounts…';
+  try {
+    if (!query) throw new Error('Enter a name or @handle.');
+    if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to search X accounts.');
+    const accounts = await findAccounts(query);
+    status.textContent = accounts.length ? `${accounts.length} results` : 'No matching accounts found.';
+    results.hidden = !accounts.length;
+    results.replaceChildren(...accounts.map(account => {
+      const item = element('li');
+      const profile = external(`${account.name || account.handle} · @${account.handle}`, `https://x.com/${account.handle}`);
+      item.append(profile);
+      if (account.description) item.append(element('p', account.description, 'muted'));
+      if (account.protected) {
+        item.append(element('p', 'Protected account', 'muted'));
+      } else {
+        const saved = people.some(person => person.handle === account.handle);
+        item.append(action(saved ? 'Edit categories' : 'Select account', async () => useAccount(account.handle)));
+      }
+      return item;
+    }));
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function onSubmit(selector, submit) {
+  $(selector).addEventListener('submit', async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const message = await submit(new FormData(form));
+      form.reset();
+      status.textContent = message || 'Saved.';
+    } catch (error) {
+      report(error);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+onSubmit('#follow', async data => {
+  const handle = data.get('handle').trim().replace(/^@/, '').toLowerCase();
+  if (!/^[a-z0-9_]{1,15}$/.test(handle)) throw new Error('Enter an X handle with up to 15 letters, numbers, or underscores.');
+  await navigator.locks.request('tweetverse-catalog', () => put(`person:${handle}`, {handle, topics: topicPaths(topicsFrom(data.get('topics')))}));
+  await refresh();
+  return `Added @${handle}. Choose the account in Inbox to view its posts.`;
+});
+
+onSubmit('#manual', async data => {
+  const root = postLink(data.get('url'));
+  if (!root) throw new Error('Enter an individual post URL from x.com or twitter.com.');
+  await navigator.locks.request('tweetverse-catalog', async () => {
+    const key = `post:${root.id}`;
+    const previous = (await extensionApi().storage.local.get(key))[key];
+    await put(key, {...mergeRecord(previous, root, [{...root, text: ''}], topicsFrom(data.get('topics')), data.get('note').trim()), archived: false, disposition: 'liked'});
+  });
+});
+
+[...controls, $('#date-from'), $('#date-to')].forEach(control => control.addEventListener('input', () => {
+  if (control === $('#topic') && view === 'inbox') {
+    inboxCategory = control.value;
+    put('ui:inbox-category', inboxCategory).catch(report);
+  }
+  limit = 30;
+  render();
+}));
+$('#views').addEventListener('click', event => {
+  const button = event.target.closest('button[data-view]');
+  if (!button) return;
+  view = button.dataset.view;
+  for (const tab of $('#views').querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab === button));
+  for (const control of [...controls, $('#date-from'), $('#date-to')]) control.value = '';
+  limit = 30;
+  render();
+});
+$('#show-reviewed').addEventListener('change', render);
+$('#result-kind').addEventListener('change', () => { limit = 30; render(); });
+$('#more').addEventListener('click', () => {
+  limit += 30;
+  const current = $('#records').children.length;
+  render();
+  $('#records').children[current]?.querySelector('a')?.focus();
+});
+
+async function publicFeedReady() {
+  if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to refresh public posts.');
+  try {
+    await checkPublicFeed();
+    $('#companion-status').textContent = 'Companion connected. An X app credential is configured.';
+  } catch (error) {
+    $('#public-setup').open = true;
+    $('#companion-status').textContent = error.message;
+    throw error;
+  }
+}
+
+$('#check-companion').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await publicFeedReady();
+  } catch (error) {
+    $('#companion-status').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function refreshScope() {
+  const days = Number($('#fetch-days').value);
+  const limit = Number($('#fetch-limit').value);
+  return {days, limit, useBrowser: days === 0 && limit <= 15};
+}
+
+function showRefreshSource() {
+  const {useBrowser} = refreshScope();
+  $('#fetch-visible').hidden = useBrowser;
+  $('#fetch-source-note').textContent = useBrowser
+    ? 'Reads recent posts that X shows in this browser. X may ask you to sign in.'
+    : 'This range or limit needs the X API. Fetch latest visible posts to use your browser’s X session instead.';
+}
+
+for (const selector of ['#fetch-days', '#fetch-limit']) $(selector).addEventListener('input', showRefreshSource);
+showRefreshSource();
+$('#fetch-visible').addEventListener('click', () => {
+  if (refreshing) return;
+  $('#fetch-days').value = '0';
+  $('#fetch-limit').value = String(Math.min(15, Math.max(1, Math.trunc(Number($('#fetch-limit').value) || 15))));
+  showRefreshSource();
+  $('#refresh').click();
+});
+
+$('#refresh').addEventListener('click', async () => {
+  const isBookmarks = view === 'bookmarks';
+  const category = view === 'inbox' ? $('#topic').value : '';
+  const person = $('#person').value;
+  const limitInput = $('#fetch-limit');
+  if (!isBookmarks && (!limitInput.value || !limitInput.reportValidity())) {
+    status.textContent = 'Enter a maximum of 1–500 posts per account.';
+    return;
+  }
+  const scope = refreshScope();
+  const sources = isBookmarks
+    ? [{kind: 'bookmarks', label: 'X Bookmarks', url: 'https://x.com/i/bookmarks'}]
+    : accountsForCategory(category).filter(account => !person || account.handle === person).map(({handle}) => ({kind: 'profile', handle, label: `@${handle}`, url: `https://x.com/${handle}`}));
+  if (!sources.length) {
+    status.textContent = category ? 'Add an account to this category before refreshing.' : 'Add an account before refreshing the inbox.';
+    return;
+  }
+  refreshing = true;
+  $('#refresh').disabled = true;
+  $('#fetch-visible').disabled = true;
+  $('#refresh').textContent = 'Refreshing…';
+  $('#refresh-errors').replaceChildren();
+  $('#refresh-errors').hidden = true;
+  status.textContent = 'Opening X sources…';
+  let added = 0;
+  let scanned = 0;
+  try {
+    if (isBookmarks || scope.useBrowser) {
+      if (!await requestXAccess()) throw new Error('Allow access to X to read posts in this browser.');
+    } else {
+      await publicFeedReady();
+    }
+    for (const [index, source] of sources.entries()) {
+      status.textContent = `Refreshing ${source.label} · ${index + 1} of ${sources.length}…`;
+      try {
+        let posts;
+        if (isBookmarks) posts = (await readPage(source.url)).posts;
+        else if (scope.useBrowser) posts = await readVisiblePublicPosts(source.handle, scope.limit);
+        else posts = await readPublicPosts(source.handle, fetch, scope);
+        added += await ingest(posts, source);
+        scanned++;
+      } catch (error) {
+        const failure = element('li');
+        failure.append(external(source.label, source.url), document.createTextNode(` · ${error.message}`));
+        $('#refresh-errors').append(failure);
+        $('#refresh-errors').hidden = false;
+      }
+    }
+    const sourceLabel = !isBookmarks && scope.useBrowser ? ' from visible X timelines' : '';
+    status.textContent = `${scanned} of ${sources.length} sources refreshed${sourceLabel} · ${added ? `${added} new posts` : 'No new posts'}.`;
+    if (scanned === sources.length) {
+      await navigator.locks.request('tweetverse-catalog', async () => {
+        const key = 'ui:refresh-times';
+        const previous = (await extensionApi().storage.local.get(key))[key] ?? {};
+        await put(key, {...previous, [isBookmarks ? 'bookmarks' : `inbox:${category}`]: new Date().toISOString()});
+      });
+    }
+  } catch (error) {
+    report(error);
+  } finally {
+    refreshing = false;
+    $('#refresh').disabled = false;
+    $('#fetch-visible').disabled = false;
+    render();
+  }
+});
+$('#export').addEventListener('click', () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify({version: 1, records: visible}, null, 2)], {type: 'application/json'}));
+  const link = element('a');
+  link.href = url;
+  link.download = 'tweetverse-collection.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+extensionApi().storage.onChanged.addListener((_changes, area) => {
+  if (area === 'local') refresh().catch(report);
+});
+navigator.locks.request('tweetverse-catalog', async () => {
+  const values = await extensionApi().storage.local.get([
+    'categories', 'ui:starter-accounts-v2', 'ui:starter-account-added',
+    'person:karpathy', 'person:alexxubyte', 'person:arpit_bhayani', 'person:golang'
+  ]);
+  const changes = starterAccountUpdates(values);
+  if (Object.keys(changes).length) await extensionApi().storage.local.set(changes);
+}).then(refresh).catch(report);
+
+const seriesSelection = new Map();
+const includedReplies = new Set();
+const seriesForm = $('#series-form');
+const seriesStatus = $('#series-status');
+let savedDraft = null;
+let draftDirty = false;
+
+function addSeriesRecords(items) {
+  for (const record of items) {
+    if (seriesSelection.size >= 100) break;
+    if (!seriesSelection.has(record.id)) {
+      seriesSelection.set(record.id, record);
+      draftDirty = true;
+    }
+  }
+  renderSeriesSelection();
+}
+
+function renderSeriesSelection() {
+  $('#series-preview').hidden = true;
+  const list = $('#series-selection');
+  const records = [...seriesSelection.values()];
+  list.replaceChildren(...records.map((record, index) => {
+    const item = element('li');
+    const root = record.posts.find(post => post.id === record.id);
+    const actions = element('div', '', 'record-actions');
+    const move = offset => async () => {
+      const copy = [...seriesSelection];
+      const [entry] = copy.splice(index, 1);
+      copy.splice(index + offset, 0, entry);
+      seriesSelection.clear();
+      for (const [id, value] of copy) seriesSelection.set(id, value);
+      draftDirty = true;
+      renderSeriesSelection();
+      [...list.children[index + offset].querySelectorAll('button')].find(button => !button.disabled)?.focus();
+    };
+    const up = action('Move up', move(-1));
+    const down = action('Move down', move(1));
+    up.disabled = index === 0;
+    down.disabled = index === records.length - 1;
+    actions.append(up, down, action('Remove', async () => {
+      seriesSelection.delete(record.id);
+      draftDirty = true;
+      renderSeriesSelection();
+    }));
+    const note = element('textarea');
+    note.maxLength = 5000;
+    note.rows = 2;
+    note.value = record.entryNote ?? '';
+    const noteLabel = element('label', 'Your note');
+    noteLabel.append(note);
+    const day = element('input');
+    day.type = 'number';
+    day.min = '1';
+    day.max = '365';
+    day.value = record.entryDay ?? '';
+    const dayLabel = element('label', 'Day (optional)');
+    dayLabel.append(day);
+    note.addEventListener('input', () => { record.entryNote = note.value; });
+    day.addEventListener('input', () => { record.entryDay = day.value; });
+    item.append(element('strong', `@${record.handle}`), element('p', root?.text?.slice(0, 150) || 'Saved link'), actions, dayLabel, noteLabel);
+    const replies = record.posts.filter(post => post.id !== record.id);
+    if (replies.length) {
+      const details = element('details');
+      details.append(element('summary', `${replies.length} collected replies or related posts`));
+      for (const post of replies) {
+        const label = element('label', '', 'inline');
+        const checkbox = element('input');
+        const key = `${record.id}:${post.id}`;
+        checkbox.type = 'checkbox';
+        checkbox.checked = includedReplies.has(key);
+        checkbox.addEventListener('change', () => {
+          if (checkbox.checked) includedReplies.add(key);
+          else includedReplies.delete(key);
+          draftDirty = true;
+        });
+        label.append(checkbox, element('span', `@${post.handle} · ${post.text || 'Saved link'}`));
+        details.append(label);
+      }
+      item.append(details);
+    }
+    return item;
+  }));
+  seriesStatus.textContent = records.length ? `${records.length} selected` : 'Add posts from the feed or the current filter.';
+}
+
+function openSeries() {
+  renderSeriesSelection();
+  if (!$('#series').open) $('#series').showModal();
+}
+
+function currentSeries() {
+  const data = new FormData(seriesForm);
+  const posts = [...seriesSelection.values()].flatMap(record => record.posts.flatMap(post => {
+    if (post.id === record.id) return [{...post, day: record.entryDay, note: record.entryNote}];
+    return includedReplies.has(`${record.id}:${post.id}`) ? [post] : [];
+  }));
+  return makeSeries(data.get('title'), data.get('days'), posts, data.get('introduction'));
+}
+
+function previewSeries(draft) {
+  const preview = $('#series-preview');
+  const count = `${draft.posts.length} source posts`;
+  preview.replaceChildren(element('h2', draft.title), element('p', draft.days ? `${draft.days} planned days · ${count}` : count, 'muted'));
+  if (draft.introduction) preview.append(element('p', draft.introduction, 'post-text'));
+  for (const post of draft.posts) {
+    const section = element('section', '', 'reader-post');
+    if (post.day) section.append(element('h3', `Day ${post.day}`));
+    if (post.note) section.append(element('p', post.note, 'note'));
+    section.append(external(`@${post.handle} · Original & comments ↗`, post.url),
+      element('blockquote', post.text || 'Original link only.', 'post-text'));
+    preview.append(section);
+  }
+  preview.hidden = false;
+}
+
+function handleSeriesAction(callback) {
+  return async event => {
+    event.preventDefault();
+    const button = event.currentTarget;
+    if (button instanceof HTMLButtonElement) button.disabled = true;
+    try {
+      await callback();
+    } catch (error) {
+      seriesStatus.textContent = error.message;
+    } finally {
+      if (button instanceof HTMLButtonElement) button.disabled = false;
+    }
+  };
+}
+
+function canReplaceDraft() {
+  return !draftDirty || window.confirm('Replace the current unsaved edits?');
+}
+
+function loadDraft(draft = null) {
+  if (!canReplaceDraft()) return;
+  savedDraft = draft;
+  seriesForm.elements.title.value = draft?.title ?? '';
+  seriesForm.elements.days.value = draft?.days ?? '';
+  seriesForm.elements.introduction.value = draft?.introduction ?? '';
+  seriesSelection.clear();
+  includedReplies.clear();
+  for (const post of draft?.posts ?? []) {
+    seriesSelection.set(post.id, {...post, posts: [post], entryDay: post.day, entryNote: post.note});
+  }
+  draftDirty = false;
+  renderSeriesSelection();
+}
+
+seriesForm.addEventListener('input', () => {
+  draftDirty = true;
+  $('#series-preview').hidden = true;
+});
+$('#series').addEventListener('cancel', event => {
+  if (draftDirty && !window.confirm('Close the editor? Unsaved edits remain available until you reload Tweetverse.')) event.preventDefault();
+});
+$('#series-close').addEventListener('click', event => {
+  if (draftDirty && !window.confirm('Close the editor? Unsaved edits remain available until you reload Tweetverse.')) event.preventDefault();
+});
+window.addEventListener('beforeunload', event => {
+  if (draftDirty) event.preventDefault();
+});
+
+$('#open-series').addEventListener('click', openSeries);
+$('#add-filtered').addEventListener('click', () => {
+  addSeriesRecords(visible);
+  if (seriesSelection.size === 100) seriesStatus.textContent = 'Up to 100 posts can be selected. Remove a post to make room.';
+});
+$('#series-clear').addEventListener('click', () => loadDraft());
+seriesForm.addEventListener('submit', handleSeriesAction(() => previewSeries(currentSeries())));
+$('#series-save').addEventListener('click', handleSeriesAction(async () => {
+  const draft = currentSeries();
+  if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to save drafts.');
+  const {draft: saved} = await seriesRequest({...draft, updated: savedDraft?.updated}, {id: savedDraft?.id});
+  savedDraft = saved;
+  draftDirty = false;
+  seriesStatus.textContent = 'Draft saved locally.';
+  await refreshDraftList();
+}));
+
+function downloadSeries(draft) {
+  const url = URL.createObjectURL(new Blob([seriesMarkdown(draft)], {type: 'text/markdown;charset=utf-8'}));
+  const link = element('a');
+  link.href = url;
+  link.download = 'tweetverse-series.md';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function refreshDraftList() {
+  const {series} = await seriesRequest();
+  $('#series-saved').replaceChildren(...series.map(draft => {
+    const item = element('div', '', 'saved-series');
+    item.append(element('span', draft.title),
+      action('Edit', async () => loadDraft(draft)),
+      action('Export', async () => downloadSeries(draft)),
+      action('Delete', async () => {
+        if (!window.confirm(`Delete “${draft.title}”? Its source posts remain in Tweetverse.`)) return;
+        try {
+          await seriesRequest(undefined, {id: draft.id, method: 'DELETE'});
+          if (savedDraft?.id === draft.id) {
+            savedDraft = null;
+            draftDirty = true;
+          }
+          await refreshDraftList();
+        } catch (error) {
+          seriesStatus.textContent = error.message;
+        }
+      }));
+    return item;
+  }));
+  return series.length;
+}
+
+$('#series-export').addEventListener('click', handleSeriesAction(() => downloadSeries(currentSeries())));
+$('#series-load').addEventListener('click', handleSeriesAction(async () => {
+  if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to load drafts.');
+  const count = await refreshDraftList();
+  seriesStatus.textContent = count ? `${count} saved drafts.` : 'No saved drafts yet.';
+}));

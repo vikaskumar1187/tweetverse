@@ -1,0 +1,11 @@
+.env
+.env.*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+.DS_Store
+node_modules/
+*.zip
+*.mov
+*.mp4
