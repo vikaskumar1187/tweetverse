@@ -1,4 +1,4 @@
-# Tweetverse 1.7.3
+# Tweetverse 1.7.4
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -21,7 +21,9 @@ Open any individual X post and use the extension popup to save it with the repli
 
 ## Refresh without setup
 
-Open Inbox, leave Source on **Visible on X**, and click **Refresh inbox**. Grant X site access when prompted. Tweetverse uses the selected account, category, date range, and maximum to collect posts as it scrolls through the timeline. The browser reader stops at your limit, repeated empty batches, or its per-account scroll cap. X may require sign-in. This works without a companion or app token and is limited to what X renders.
+Open Inbox, leave Source on **Browser**, and click **Refresh inbox**. Grant X site access when prompted. Tweetverse uses the selected account, category, date range, and maximum to collect posts as it scrolls through the timeline. The browser reader stops at your limit, repeated empty batches, or its per-account scroll cap. X may require sign-in. This works without a companion or app token and is limited to what X renders.
+
+The Inbox range also filters the posts already collected. Selecting a longer range does not guarantee that X serves older posts. **See X API setup** explains the optional advanced history requirements.
 
 **Refresh results** shows what each account returned. If X asks for sign-in, use **Sign in to X**, then **Retry failed sources**. Successful sources and previously collected posts are retained. Advanced setup is shown when using the X API refresh or opening X name search. Review X API access and billing before using these options.
 

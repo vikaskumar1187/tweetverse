@@ -61,8 +61,9 @@
       <legend>Fetch public posts</legend>
       <label>Range<select id="fetch-days"><option value="0">Latest available</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></select></label>
       <label>Max posts per account<input id="fetch-limit" type="number" min="1" max="500" step="1" value="15"></label>
-      <label>Source<select id="fetch-source"><option value="browser">Visible on X</option><option value="api">X API · companion required</option></select></label>
-      <p id="fetch-source-note" class="muted"></p>
+      <label>Source<select id="fetch-source"><option value="browser">Browser · no API setup</option><option value="api">X API · advanced history</option></select></label>
+      <p id="fetch-source-note" class="muted" aria-live="polite"></p>
+      <button type="button" class="secondary" id="api-setup-link" hidden>See X API setup</button>
     </fieldset>
     <details id="date-filters"><summary>Filter by date</summary><div class="date-range"><label>From<input id="date-from" type="date"></label><label>Through<input id="date-to" type="date"></label></div></details>
     <p id="topic-scope" class="muted" hidden>Search posts and threads already in Tweetverse. <a id="search-on-x" target="_blank" rel="noopener noreferrer" hidden>Search this topic on X ↗</a></p>

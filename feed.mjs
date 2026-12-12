@@ -3,6 +3,16 @@ import {mergeRecord, put} from './catalog.mjs';
 
 export const dispositionOf = record => record.disposition ?? (record.archived ? 'archived' : 'liked');
 
+export function datePredicate({days = 0, from = '', through = ''}, now = Date.now()) {
+  if (!days && !from && !through) return () => true;
+  const cutoff = now - days * 86_400_000;
+  return record => record.posts.some(post => {
+    const date = post.date?.slice(0, 10) ?? '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+      (!days || Date.parse(post.date) >= cutoff) && (!from || date >= from) && (!through || date <= through);
+  });
+}
+
 export function withinView(record, view) {
   const disposition = dispositionOf(record);
   switch (view) {

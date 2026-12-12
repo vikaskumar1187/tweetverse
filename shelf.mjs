@@ -1,7 +1,7 @@
 import {extensionApi} from './webextension.mjs';
 import {accountHandle, element, external, getAll, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
 
-import {changeRecord, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from './feed.mjs';
+import {changeRecord, datePredicate, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from './feed.mjs';
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
 import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl, XSignInRequired} from './x-reader.mjs';
 
@@ -313,11 +313,9 @@ function render() {
   const [query, person] = controls.map(control => control.value);
   const from = $('#date-from').value;
   const through = $('#date-to').value;
-  const hasDateRange = from || through;
-  const dated = record => !hasDateRange || record.posts.some(post => {
-    const date = post.date?.slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') && (!from || date >= from) && (!through || date <= through);
-  });
+  const days = view === 'inbox' ? refreshScope().days : 0;
+  const hasDateRange = days || from || through;
+  const dated = datePredicate({days, from, through});
   const followed = new Set(scoped.map(account => account.handle));
   const byTopic = view === 'topics';
   const hits = byTopic ? findTopicRecords(records.filter(record => matches(record, '', person, '')), query, $('#result-kind').value, topic) : [];
@@ -333,7 +331,7 @@ function render() {
   const last = refreshTimes[refreshScope];
   $('#last-refresh').hidden = !last;
   $('#last-refresh').textContent = last ? `Last refreshed ${new Date(last).toLocaleString()}` : '';
-  $('#count').textContent = `${visible.length} ${visible.length === 1 ? 'post' : 'posts'}`;
+  $('#count').textContent = `${visible.length} ${visible.length === 1 ? 'post' : 'posts'}${days ? ` · last ${days} days` : ''}`;
   $('#heading').textContent = titles[view];
   $('#topic-scope').hidden = !byTopic;
   const publicQuery = query.trim() || topic.replace(' → ', ' ');
@@ -683,14 +681,28 @@ function refreshScope() {
 }
 
 function showRefreshSource() {
-  const {useBrowser} = refreshScope();
+  const {days, useBrowser} = refreshScope();
+  $('#api-setup-link').hidden = !days && useBrowser;
   $('#public-setup').hidden = useBrowser && !$('#advanced-search').open;
   $('#fetch-source-note').textContent = useBrowser
-    ? 'Scrolls each X timeline to collect more posts within your range and limit. X may restrict older posts or ask you to sign in.'
-    : 'Uses the optional companion and an X app token for deeper history. X API coverage and charges may apply.';
+    ? days
+      ? `Shows collected posts from the last ${days} days. Browser refresh can return partial history. Sign in only if X asks. For deeper retrieval, use X API with the companion and an X app token.`
+      : 'Reads posts X shows in this browser. Sign in only if X asks.'
+    : 'Requires the companion and an X app token with timeline access. Check API access and billing in your X developer account. Charges may apply.';
 }
 
 $('#fetch-source').addEventListener('change', showRefreshSource);
+$('#fetch-days').addEventListener('change', () => {
+  limit = 30;
+  showRefreshSource();
+  render();
+});
+$('#api-setup-link').addEventListener('click', () => {
+  const setup = $('#public-setup');
+  setup.hidden = false;
+  setup.open = true;
+  setup.querySelector('summary').focus();
+});
 $('#advanced-search').addEventListener('toggle', showRefreshSource);
 showRefreshSource();
 
@@ -732,7 +744,8 @@ async function runRefresh(run, sources) {
         const added = await ingest(posts, source);
         let message = `${posts.length} found · ${added} new`;
         if (!isBookmarks && scope.useBrowser && posts.length < scope.limit) {
-          message += ' · X showed fewer posts within this range during refresh.';
+          message += scope.days ? ' · Partial browser coverage. For deeper history, see X API setup.'
+            : ' · X returned fewer posts than your limit.';
         }
         run.results.set(source.url, {message, added});
       } catch (error) {

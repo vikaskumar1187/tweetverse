@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {accountHandle, matches, mergeRecord, postLink, topicsFrom} from '../catalog.mjs';
-import {changeRecord, dispositionOf, importPost, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from '../feed.mjs';
+import {changeRecord, datePredicate, dispositionOf, importPost, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from '../feed.mjs';
 import {collectTimeline, normalizePosts, readPage, readRenderedPosts, readVisiblePublicPosts, XSignInRequired} from '../x-reader.mjs';
 
 function post(id, date = '2026-12-10T00:00:00Z', handle = 'creator') {
@@ -322,4 +322,14 @@ test('scroll collection stops on repeated snapshots and preserves the available 
   }, {handle: 'creator', limit: 500, cutoff: 0});
   assert.equal(reads, 4);
   assert.deepEqual(result.map(item => item.id), ['1']);
+});
+
+test('Inbox range filters cached posts and intersects explicit date filters', () => {
+  const now = Date.parse('2026-12-12T12:00:00Z');
+  const record = date => ({posts: [{date}]});
+  assert.equal(datePredicate({days: 7}, now)(record('2026-12-05T11:59:00Z')), false);
+  assert.equal(datePredicate({days: 30}, now)(record('2026-12-05T11:59:00Z')), true);
+  assert.equal(datePredicate({days: 30, through: '2026-12-04'}, now)(record('2026-12-05T11:59:00Z')), false);
+  assert.equal(datePredicate({days: 7}, now)(record('')), false);
+  assert.equal(datePredicate({}, now)(record('')), true);
 });
