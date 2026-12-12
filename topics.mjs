@@ -32,6 +32,13 @@ export function topicPaths(values) {
   return [...new Set(paths.map(parts => parts.join(' → ')))];
 }
 
+export function childPath(parent, name) {
+  if (!name.trim() || /[,→>/]/u.test(name)) {
+    throw new Error('Enter a single name without commas or path separators.');
+  }
+  return topicPaths([parent ? `${parent} → ${name}` : name])[0];
+}
+
 export function inTopic(labels, topic) {
   return !topic || labels.some(label => label === topic || label.startsWith(`${topic} → `));
 }

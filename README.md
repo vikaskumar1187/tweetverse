@@ -1,4 +1,4 @@
-# Tweetverse 1.7.1
+# Tweetverse 1.7.2
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -73,7 +73,7 @@ The Firefox package uses the same feed and storage code as Chrome. Firefox for A
 
 - Open **Find by topic**, type a topic, and choose **Posts and threads**, **Threads**, or **Posts**. This searches text, tags, and notes already in Tweetverse. Results matched inside a collected thread show an excerpt. Ignored and archived items remain available through their own views.
 - In **Organize**, select **Account categories** or **Post topics**. Create, rename, or delete branches with up to eight levels. Assign multiple categories to an account using commas, with a full path such as `Go → Concurrency` for a subcategory.
-- Use **Tag post or add a note** to tag an individual post separately from its author's categories. To build a draft, filter by topic and choose **Build reading series**. Arrange the posts, add day labels and notes, then preview, save, or export Markdown.
+- On a post, open **Topics and note** to add an existing topic from the dropdown or create a new topic under an optional parent. New topics are reusable across posts in this browser. To build a draft, filter by topic and choose **Build reading series**. Arrange the posts, add day labels and notes, then preview, save, or export Markdown.
 - In **Inbox**, a parent category includes accounts assigned to its children. A subcategory refresh includes its accounts and accounts in its descendants. Latest visible refresh uses X in your browser. Local topic search and tagging work independently.
 
 ## Test the build

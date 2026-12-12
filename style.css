@@ -198,3 +198,9 @@ dialog::backdrop { background: #172b2690; }
 .post-media img { display: block; width: 100%; max-height: 540px; object-fit: contain; }
 .media-label { position: absolute; inset: auto .55rem .55rem auto; padding: .22rem .5rem; border-radius: .3rem; color: white; background: #173835; }
 .record-actions { font-size: .86rem; }
+
+#taxonomy-switch { margin-bottom: .75rem; }
+#taxonomy-switch [aria-pressed="false"] { background: transparent; color: inherit; }
+.topic-editor form { display: grid; gap: .55rem; }
+.topic-editor button { justify-self: start; }
+.topic-editor details > label { margin-top: .55rem; }

@@ -5,7 +5,7 @@ import {changeRecord, dispositionOf, ingest, sortNewest, starterAccountUpdates, 
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
 import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl, XSignInRequired} from './x-reader.mjs';
 
-import {categoryChange, findTopicRecords, inTopic, maxPathDepth, topicPaths, withParents} from './topics.mjs';
+import {categoryChange, childPath, findTopicRecords, inTopic, maxPathDepth, topicPaths, withParents} from './topics.mjs';
 import {deleteLocalDraft, importLocalDrafts, listLocalDrafts, makeSeries, saveLocalDraft, seriesMarkdown} from './series.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -18,6 +18,7 @@ let categories = [];
 let postTopics = [];
 let visibleExcerpts = new Map();
 let editingCategory = '';
+let openTopicEditor = '';
 let view = 'inbox';
 let limit = 30;
 let refreshing = false;
@@ -153,6 +154,83 @@ function openReader(record) {
   if (!dialog.open) dialog.showModal();
 }
 
+function renderTopicEditor(record) {
+  const edit = element('details', '', 'topic-editor');
+  edit.open = openTopicEditor === record.id;
+  edit.append(element('summary', 'Topics and note'));
+
+  const form = element('form');
+  const picker = element('select');
+  selectOptions(picker, 'Choose a topic or subtopic', postTopics.filter(topic => !record.topics.includes(topic)));
+  const pickerLabel = element('label', 'Add existing topic');
+  pickerLabel.append(picker);
+  const create = element('details');
+  create.append(element('summary', 'Create a topic or subtopic'));
+  const name = element('input');
+  name.maxLength = 60;
+  const nameLabel = element('label', 'Name');
+  nameLabel.append(name);
+  const parent = element('select');
+  selectOptions(parent, 'No parent', postTopics.filter(topic => topic.split(' → ').length < maxPathDepth));
+  const parentLabel = element('label', 'Parent topic');
+  parentLabel.append(parent);
+
+  const note = element('textarea');
+  note.value = record.note ?? '';
+  const noteLabel = element('label', 'Note');
+  noteLabel.append(note);
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  const save = async (add, remove, noteValue) => {
+    await navigator.locks.request('tweetverse-catalog', async () => {
+      const key = `post:${record.id}`;
+      const storage = extensionApi().storage.local;
+      const values = await storage.get([key, 'post-topics']);
+      const current = values[key];
+      if (!current) throw new Error('This post is no longer in Tweetverse.');
+      const topics = [...new Set([...current.topics.filter(topic => topic !== remove), ...(add ? [add] : [])])];
+      openTopicEditor = record.id;
+      const changes = {[key]: {...current, topics, note: noteValue ?? current.note}};
+      if (add || remove) {
+        changes['post-topics'] = [...new Set([...(values['post-topics'] ?? []), add || remove])];
+      }
+      await storage.set(changes);
+    });
+  };
+  const saveAction = (label, update) => {
+    const button = action(label, async () => {
+      button.disabled = true;
+      try {
+        await update();
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+    return button;
+  };
+  const assigned = element('div', '', 'tags');
+  for (const topic of record.topics) {
+    const button = saveAction(`${topic} ×`, () => save('', topic, note.value.trim()));
+    button.setAttribute('aria-label', `Remove topic ${topic}`);
+    assigned.append(button);
+  }
+  const add = saveAction('Add topic', async () => {
+    if (picker.value) await save(picker.value, '', note.value.trim());
+  });
+  add.disabled = true;
+  picker.addEventListener('change', () => { add.disabled = !picker.value; });
+  create.append(nameLabel, parentLabel, saveAction('Create and add', () => save(childPath(parent.value, name.value), '', note.value.trim())));
+  form.append(assigned, pickerLabel, add, create, noteLabel, element('button', 'Save note'), feedback);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    save('', '', note.value.trim()).catch(error => { feedback.textContent = error.message; });
+  });
+  edit.append(form);
+  return edit;
+}
+
 function renderRecord(record, excerpt = '') {
   const card = element('article', '', 'record');
   const header = element('div', '', 'record-header');
@@ -193,27 +271,7 @@ function renderRecord(record, excerpt = '') {
   }
   if (record.topics.length) card.append(tags);
   if (record.note) card.append(element('p', record.note, 'note'));
-  const edit = element('details');
-  edit.append(element('summary', 'Tag post or add a note'));
-  const form = element('form');
-  const topics = element('input');
-  topics.value = record.topics.join(', ');
-  topics.placeholder = 'Lang/Go/Interfaces, Distributed Systems';
-  const note = element('textarea');
-  note.value = record.note;
-  const topicsLabel = element('label', 'Post topics (comma separated)');
-  topicsLabel.append(topics);
-  const noteLabel = element('label', 'Note');
-  noteLabel.append(note);
-  const feedback = element('p');
-  feedback.setAttribute('role', 'status');
-  form.append(topicsLabel, noteLabel, element('button', 'Save changes'), feedback);
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    changeRecord(record.id, current => ({...current, topics: topicPaths(topicsFrom(topics.value)), note: note.value.trim()}))
-      .catch(error => { feedback.textContent = error.message; });
-  });
-  edit.append(form);
+  const edit = renderTopicEditor(record);
   const disposition = dispositionOf(record);
   const buttons = element('div', '', 'record-actions');
   if (disposition === 'new' || disposition === 'skipped') {
@@ -318,6 +376,9 @@ function resetCategoryForm() {
 function renderCategories() {
   const form = $('#category-form');
   const kind = $('#taxonomy').value;
+  for (const button of $('#taxonomy-switch').querySelectorAll('button')) {
+    button.setAttribute('aria-pressed', String(button.value === kind));
+  }
   const labels = kind === 'post' ? postTopics : categories;
   const noun = kind === 'post' ? 'topic' : 'category';
   selectOptions(form.elements.parent, 'No parent', labels.filter(label => !editingCategory || !inTopic([label], editingCategory)));
@@ -347,7 +408,15 @@ function renderCategories() {
   }));
 }
 
-for (const [selector, event] of [['#category-cancel', 'click'], ['#taxonomy', 'change']]) $(selector).addEventListener(event, () => {
+$('#taxonomy-switch').addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button || button.value === $('#taxonomy').value) return;
+  $('#taxonomy').value = button.value;
+  resetCategoryForm();
+  $('#category-status').textContent = '';
+  renderCategories();
+});
+$('#category-cancel').addEventListener('click', () => {
   resetCategoryForm();
   renderCategories();
 });
@@ -361,10 +430,9 @@ $('#category-form').addEventListener('submit', async event => {
   const tree = kind === 'post' ? 'post-topics' : 'categories';
   const status = $('#category-status');
   const button = $('#category-submit');
-  const destination = parent ? `${parent} → ${name}` : name;
   button.disabled = true;
   try {
-    if (!name || /[,→>/]/u.test(name)) throw new Error('Enter a single name without commas or path separators.');
+    const destination = childPath(parent, name);
     await navigator.locks.request('tweetverse-catalog', async () => {
       const entries = await getAll();
       const all = withParents([...(entries[tree] ?? []), ...Object.entries(entries)

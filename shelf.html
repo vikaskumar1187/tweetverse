@@ -23,7 +23,11 @@
     </section>
     <section class="category-manager">
       <h2>Organize</h2>
-      <label>Manage<select id="taxonomy"><option value="person">Account categories</option><option value="post">Post topics</option></select></label>
+      <input type="hidden" id="taxonomy" value="person">
+      <div id="taxonomy-switch" class="record-actions" role="group" aria-label="Manage categories or topics">
+        <button type="button" value="person" aria-pressed="true">Account categories</button>
+        <button type="button" value="post" aria-pressed="false">Post topics</button>
+      </div>
       <form id="category-form">
         <label>Name<input name="name" required maxlength="60" placeholder="Concurrency"></label>
         <label>Parent<select name="parent"></select></label>
