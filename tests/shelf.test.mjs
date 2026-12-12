@@ -32,8 +32,7 @@ test('Inbox renders on startup and refresh completes after a range change', asyn
   };
   control('#fetch-days').value = '0';
   control('#fetch-source').value = 'browser';
-  control('#fetch-limit').value = '1';
-  control('#fetch-limit').reportValidity = () => true;
+  control('#fetch-limit-preset').value = '15';
   control('#taxonomy').value = 'person';
   control('#category-form').elements.parent = new Control();
   const values = {};
@@ -71,6 +70,18 @@ test('Inbox renders on startup and refresh completes after a range change', asyn
   await import('../shelf.mjs');
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(control('#count').textContent, '0 posts', control('#status').textContent);
+  assert.equal(control('#custom-fetch-limit').hidden, true);
+  control('#fetch-limit-preset').value = '50';
+  control('#fetch-limit-preset').dispatchEvent(new Event('change'));
+  assert.equal(control('#api-setup-link').hidden, false);
+  assert.match(control('#fetch-source-note').textContent, /companion and an X app token/);
+  control('#fetch-limit-preset').value = 'custom';
+  control('#fetch-limit-preset').dispatchEvent(new Event('change'));
+  assert.equal(control('#custom-fetch-limit').hidden, false);
+  control('#fetch-limit').value = '501';
+  control('#refresh').dispatchEvent(new Event('click'));
+  assert.match(control('#status').textContent, /1–500/);
+  control('#fetch-limit').value = '1';
   control('#person').value = 'alexxubyte';
   control('#fetch-days').value = '7';
   control('#fetch-days').dispatchEvent(new Event('change'));

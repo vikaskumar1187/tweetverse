@@ -197,6 +197,7 @@ test('refresh opens the profile itself and activates its worker only when needed
       update: async (id, options) => {
         active = id === 7;
         operations.push(['activate', id, options]);
+        if (id === 3) throw new Error('Original tab was closed');
       },
       remove: async id => operations.push(['remove', id])
     },

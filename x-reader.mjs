@@ -231,11 +231,14 @@ export async function readPage(url, timeout = 30000, collection) {
     }, collection);
     return {posts, empty: !posts.length};
   } finally {
-    const current = await api.tabs.get(worker.id).catch(() => null);
-    if (current?.active && origin?.id !== undefined) {
-      await api.tabs.update(origin.id, {active: true}).catch(() => {});
+    try {
+      const current = await api.tabs.get(worker.id).catch(() => null);
+      if (current?.active && origin?.id !== undefined) {
+        await api.tabs.update(origin.id, {active: true}).catch(() => {});
+      }
+    } finally {
+      await api.tabs.remove(worker.id).catch(() => {});
     }
-    await api.tabs.remove(worker.id).catch(() => {});
   }
 }
 

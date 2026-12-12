@@ -60,7 +60,8 @@
     <fieldset id="fetch-options">
       <legend>Fetch public posts</legend>
       <label>Range<select id="fetch-days"><option value="0">Latest available</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></select></label>
-      <label>Max posts per account<input id="fetch-limit" type="number" min="1" max="500" step="1" value="15"></label>
+      <label>Max posts per account<select id="fetch-limit-preset"><option value="15">15 (default)</option><option value="30">30</option><option value="50">50</option><option value="100">100</option><option value="custom">Custom</option></select></label>
+      <label id="custom-fetch-limit" hidden>Custom limit (1–500)<input id="fetch-limit" type="number" min="1" max="500" step="1" value="15"></label>
       <label>Source<select id="fetch-source"><option value="browser">Browser · no API setup</option><option value="api">X API · advanced history</option></select></label>
       <p id="fetch-source-note" class="muted" aria-live="polite"></p>
       <button type="button" class="secondary" id="api-setup-link" hidden>See X API setup</button>

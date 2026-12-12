@@ -676,22 +676,31 @@ $('#check-companion').addEventListener('click', async event => {
 
 function refreshScope() {
   const days = Number($('#fetch-days').value);
-  const limit = Number($('#fetch-limit').value);
+  const preset = $('#fetch-limit-preset').value;
+  const limit = Number(preset === 'custom' ? $('#fetch-limit').value : preset);
   return {days, limit, useBrowser: $('#fetch-source').value === 'browser'};
 }
 
 function showRefreshSource() {
-  const {days, useBrowser} = refreshScope();
-  $('#api-setup-link').hidden = !days && useBrowser;
+  const {days, limit, useBrowser} = refreshScope();
+  const deeper = days > 0 || limit > 15;
+  $('#custom-fetch-limit').hidden = $('#fetch-limit-preset').value !== 'custom';
+  $('#api-setup-link').hidden = !deeper && useBrowser;
   $('#public-setup').hidden = useBrowser && !$('#advanced-search').open;
-  $('#fetch-source-note').textContent = useBrowser
-    ? days
-      ? `Shows collected posts from the last ${days} days. Browser refresh can return partial history. Sign in only if X asks. For deeper retrieval, use X API with the companion and an X app token.`
-      : 'Reads posts X shows in this browser. Sign in only if X asks.'
-    : 'Requires the companion and an X app token with timeline access. Check API access and billing in your X developer account. Charges may apply.';
+  if (!useBrowser) {
+    $('#fetch-source-note').textContent = 'X API refresh requires the local companion and an X app token with timeline access. Check API access and billing. Charges may apply.';
+    return;
+  }
+  const range = days ? `The Inbox shows collected posts from the last ${days} days. ` : '';
+  const coverage = deeper
+    ? 'X may load fewer posts than requested. For deeper retrieval, X API requires the companion and an X app token. '
+    : '';
+  $('#fetch-source-note').textContent = `${range}${coverage}Browser refresh uses no API setup. Sign in only if X asks.`;
 }
 
 $('#fetch-source').addEventListener('change', showRefreshSource);
+$('#fetch-limit-preset').addEventListener('change', showRefreshSource);
+$('#fetch-limit').addEventListener('input', showRefreshSource);
 $('#fetch-days').addEventListener('change', () => {
   limit = 30;
   showRefreshSource();
@@ -789,12 +798,11 @@ $('#refresh').addEventListener('click', () => {
   const isBookmarks = view === 'bookmarks';
   const category = view === 'inbox' ? $('#topic').value : '';
   const person = $('#person').value;
-  const limitInput = $('#fetch-limit');
-  if (!isBookmarks && (!limitInput.value || !limitInput.reportValidity())) {
+  const scope = refreshScope();
+  if (!isBookmarks && (!Number.isInteger(scope.limit) || scope.limit < 1 || scope.limit > 500)) {
     status.textContent = 'Enter a maximum of 1–500 posts per account.';
     return;
   }
-  const scope = refreshScope();
   const sources = isBookmarks
     ? [{kind: 'bookmarks', label: 'X Bookmarks', url: 'https://x.com/i/bookmarks'}]
     : accountsForCategory(category).filter(account => !person || account.handle === person).map(({handle}) => ({kind: 'profile', handle, label: `@${handle}`, url: `https://x.com/${handle}`}));
