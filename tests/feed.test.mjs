@@ -320,7 +320,7 @@ test('scroll collection stops on repeated snapshots and preserves the available 
     reads++;
     return batch;
   }, {handle: 'creator', limit: 500, cutoff: 0});
-  assert.equal(reads, 4);
+  assert.equal(reads, 6);
   assert.deepEqual(result.map(item => item.id), ['1']);
 });
 
@@ -332,4 +332,15 @@ test('Inbox range filters cached posts and intersects explicit date filters', ()
   assert.equal(datePredicate({days: 30, through: '2026-12-04'}, now)(record('2026-12-05T11:59:00Z')), false);
   assert.equal(datePredicate({days: 7}, now)(record('')), false);
   assert.equal(datePredicate({}, now)(record('')), true);
+});
+
+test('older pinned or out-of-order posts do not prevent discovering recent posts', async () => {
+  const cutoff = Date.parse('2026-12-01T00:00:00Z');
+  const older = ['1', '2', '3'].map(id => post(id, '2026-11-01T00:00:00Z'));
+  const newer = post('4');
+  let reads = 0;
+  const result = await collectTimeline(older, async () => ++reads === 5 ? [newer] : older,
+    {handle: 'creator', limit: 1, cutoff});
+  assert.equal(reads, 5);
+  assert.deepEqual(result.map(item => item.id), ['4']);
 });

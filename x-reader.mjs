@@ -158,19 +158,16 @@ export async function collectTimeline(initial, next, {handle, limit, cutoff}) {
   let idle = 0;
   for (let step = 0; ; step++) {
     const size = posts.size;
-    let older = 0;
     for (const post of batch) {
       if (post.handle !== handle) continue;
       const date = Date.parse(post.date);
-      if (cutoff && date < cutoff) {
-        older++;
-      } else if (!cutoff || date >= cutoff) {
+      if (!cutoff || date >= cutoff) {
         posts.set(post.id, mergePost(posts.get(post.id), post));
       }
     }
     idle = posts.size === size ? idle + 1 : 0;
-    if (posts.size >= limit || older >= 3 || idle >= 4 || step >= 30) break;
-    batch = await next();
+    if (posts.size >= limit || idle >= 6 || step >= 45) break;
+    batch = await next(idle);
     if (!batch) break;
   }
   return [...posts.values()];
@@ -203,19 +200,26 @@ export async function readPage(url, timeout = 30000, collection) {
       initial = await readTimeline(api, worker, wantedPath, timeout);
     }
     if (!collection || initial.empty) return initial;
-    const posts = await collectTimeline(initial.posts, async () => {
-      if (pageKey((await api.tabs.get(worker.id)).url) !== wantedPath) return null;
+    let activatedForScroll = false;
+    const posts = await collectTimeline(initial.posts, async idle => {
       try {
+        const current = await api.tabs.get(worker.id);
+        if (pageKey(current.url) !== wantedPath) return null;
+        // A background timeline can render its first batch but stall on pagination.
+        if (idle === 3 && !current.active && !activatedForScroll) {
+          await api.tabs.update(worker.id, {active: true});
+          activatedForScroll = true;
+        }
         await api.scripting.executeScript({
           target: {tabId: worker.id},
           func: path => {
             if (location.pathname.toLowerCase().replace(/\/$/, '') === path) {
-              window.scrollBy(0, Math.max(400, window.innerHeight * 0.8));
+              window.scrollBy({top: Math.max(250, window.innerHeight * 0.8), behavior: 'instant'});
             }
           },
           args: [wantedPath]
         });
-        await new Promise(resolve => setTimeout(resolve, 750));
+        await new Promise(resolve => setTimeout(resolve, idle > 0 ? 1400 : 750));
         const [frame] = await api.scripting.executeScript({
           target: {tabId: worker.id}, func: readRenderedPosts, args: [true]
         });
