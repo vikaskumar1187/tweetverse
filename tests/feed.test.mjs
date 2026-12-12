@@ -227,8 +227,8 @@ test('setup-free profile refresh keeps only the selected author and orders newes
       post('4', '2026-11-01T00:00:00Z', 'karpathy')
     ]};
   };
-  assert.deepEqual((await readVisiblePublicPosts('karpathy', 2, reader)).map(post => post.id), ['3', '4']);
-  await assert.rejects(readVisiblePublicPosts('a/../i/bookmarks', 2, reader), /valid X handle/);
+  assert.deepEqual((await readVisiblePublicPosts('karpathy', {limit: 2}, reader)).map(post => post.id), ['3', '4']);
+  await assert.rejects(readVisiblePublicPosts('a/../i/bookmarks', {limit: 2}, reader), /valid X handle/);
 });
 
 test('starter accounts are added once without overwriting existing account categories', () => {
@@ -261,7 +261,7 @@ test('reads current X articles without test IDs or time elements', async () => {
   };
   globalThis.document = {querySelectorAll: selector => selector.includes('[role="article"]') ? [article] : []};
   try {
-    const posts = await readVisiblePublicPosts('karpathy', 15, async () => ({posts: normalizePosts(readRenderedPosts())}));
+    const posts = await readVisiblePublicPosts('karpathy', {limit: 15}, async () => ({posts: normalizePosts(readRenderedPosts())}));
     assert.equal(posts.length, 1);
     assert.equal(posts[0].id, id);
     assert.equal(posts[0].text, text);
@@ -294,4 +294,13 @@ test('exact account handles are normalized locally', () => {
   for (const invalid of ['Alex Xu', '@', '@@karpathy', 'x.com/karpathy', 'a/../b', 'longer_than_fifteen']) {
     assert.equal(accountHandle(invalid), null);
   }
+});
+
+test('visible refresh applies the date range before the limit', async () => {
+  const ago = days => new Date(Date.now() - days * 86_400_000).toISOString();
+  const reader = async () => ({posts: [post('1', ago(400)), post('2', ago(60)), post('3', ago(1)), post('4', null)]});
+  const recent = await readVisiblePublicPosts('creator', {limit: 500, days: 30}, reader);
+  assert.deepEqual(recent.map(item => item.id), ['3']);
+  const yearly = await readVisiblePublicPosts('creator', {limit: 2, days: 365}, reader);
+  assert.deepEqual(yearly.map(item => item.id), ['3', '2']);
 });

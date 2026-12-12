@@ -1,4 +1,4 @@
-# Tweetverse 1.6.0
+# Tweetverse 1.6.1
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -21,7 +21,7 @@ Open any individual X post and use the extension popup to save it with the repli
 
 ## Refresh without setup
 
-Open Inbox and leave the range at **Latest available** with a limit of up to 15. Click **Refresh** and grant X site access when prompted. Tweetverse uses the browser’s existing X session and saves the visible posts authored by the selected accounts. If you selected a historical range or a higher limit, click **Fetch latest visible posts** to switch back and refresh in one step. This path does not require a companion or app token. X may require sign-in, and the visible timeline may contain fewer posts than requested.
+Open Inbox, leave Source on **Visible on X**, and click **Refresh inbox**. Grant X site access when prompted. Tweetverse uses the selected account, category, date range, and maximum to filter the posts X displays in your browser. X may require sign-in. This works without a companion or app token and is limited to what X renders.
 
 ## Advanced X API and Series Studio
 
@@ -33,8 +33,8 @@ node companion/server.mjs
 
 The companion listens on `127.0.0.1:43127`. It creates its SQLite database at `companion/tweetverse.sqlite` by default. Set `TWEETVERSE_DB` to an absolute path outside the extracted folder if you want a legacy draft database or API cache to carry across updates. Series Studio works without starting the companion.
 
-- **Find accounts.** In Accounts, search X by name or @handle, then select a result and save it with zero or more comma-separated categories. Search and refresh use the credential described below. If you know the exact handle, choose **Use handle**, then **Save account**. This path needs no X login or companion.
-- **Public refresh.** Set `X_APP_BEARER_TOKEN` privately in the companion environment before starting it. Use the app-only bearer token for an X developer app with timeline access and billing configured. X API reads may incur charges. The token stays in the companion process. Choose an Inbox category to refresh only its accounts, or All categories for the combined inbox. Starter accounts are added once: Alex Xu and Arpit Bhayani in System Design, @golang in Go, and Karpathy in AI. In Inbox, choose a person, a category, or both. Fetch public posts supports the latest available posts or a 7-, 30-, 90-, or 365-day window, with a limit of 1–500 posts per account (15 by default). Results are newest first and subject to X timeline coverage. The companion caches each account/range/limit separately for two minutes. Use Advanced X API setup → Check connection to distinguish a stopped companion from a missing credential.
+- **Find accounts.** Use **Search saved** to filter saved handles or **Use handle** to add an exact @handle locally. **Search X API** is a separate opt-in for discovery by name and uses the companion.
+- **Optional X API refresh.** Select **X API** as the Inbox source for deeper retrieval. Set `X_APP_BEARER_TOKEN` privately in the companion environment before starting it. Use the app-only bearer token for an X developer app with timeline access and billing configured. X API reads may incur charges. The token stays in the companion process. Choose an Inbox category to refresh only its accounts, or All categories for the combined inbox. Starter accounts are added once: Alex Xu and Arpit Bhayani in System Design, @golang in Go, and Karpathy in AI. In Inbox, choose a person, a category, or both. Fetch public posts supports the latest available posts or a 7-, 30-, 90-, or 365-day window, with a limit of 1–500 posts per account (15 by default). Results are newest first and subject to X timeline coverage. The companion caches each account/range/limit separately for two minutes. Use Advanced X API setup → Check connection to distinguish a stopped companion from a missing credential.
 - **Series.** Filter posts, choose **Add filtered posts** in Series Studio or add individual posts, enter a title and an optional day count, then preview. The day count describes the series. Use the date filter to choose dated posts already in your collection. Reorder entries, add notes, and select replies individually. Each source links to its conversation on X. Save a draft, then open **Saved drafts** to edit, export, or delete it.
 - **Personal data.** X Bookmarks still uses your signed-in browser session. Account lists, review choices, saved posts and Series Studio drafts stay in browser extension storage. The optional companion database holds temporary API results and any legacy drafts. Personal login and sync are future work.
 

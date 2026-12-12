@@ -180,10 +180,11 @@ export async function readPage(url, timeout = 30000) {
   }
 }
 
-export async function readVisiblePublicPosts(handle, limit, reader = readPage) {
+export async function readVisiblePublicPosts(handle, {limit, days = 0}, reader = readPage) {
   if (!/^[a-z0-9_]{1,15}$/.test(handle)) throw new Error('Enter a valid X handle.');
   const {posts} = await reader(`https://x.com/${handle}`);
-  return posts.filter(post => post.handle === handle)
-    .sort((left, right) => (right.date || '').localeCompare(left.date || ''))
+  const cutoff = Date.now() - days * 86_400_000;
+  return posts.filter(post => post.handle === handle && (!days || Date.parse(post.date) >= cutoff))
+    .sort((left, right) => (Date.parse(right.date) || 0) - (Date.parse(left.date) || 0))
     .slice(0, limit);
 }

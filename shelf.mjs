@@ -428,16 +428,25 @@ $('#account-search').addEventListener('submit', async event => {
   status.textContent = 'Looking up account…';
   try {
     if (!query) throw new Error('Enter a name or @handle.');
-    if (event.submitter?.value !== 'name') {
+    const mode = event.submitter?.value;
+    if (mode !== 'name' && mode !== 'api') {
       const handle = accountHandle(query);
-      if (!handle) throw new Error('Enter an exact X handle, or use Search by name.');
+      if (!handle) throw new Error('Enter an exact X handle, or search your saved accounts.');
       useAccount(handle);
       status.textContent = `Ready to add @${handle}. Choose categories if needed, then click Save account.`;
       return;
     }
-    if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to search X accounts.');
-    const accounts = await findAccounts(query);
-    status.textContent = accounts.length ? `${accounts.length} results` : 'No matching accounts found.';
+    let accounts;
+    if (mode === 'api') {
+      if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to search X accounts.');
+      accounts = await findAccounts(query);
+    } else {
+      const term = query.toLowerCase().replace(/^@/, '').replace(/[^a-z0-9]/g, '');
+      accounts = term ? people.filter(account => account.handle.replace(/_/g, '').includes(term)) : [];
+    }
+    status.textContent = accounts.length ? `${accounts.length} results` : mode === 'api'
+      ? 'No matching accounts found.'
+      : 'No saved handles match. Use an exact @handle to add someone, or choose Search X API for name discovery.';
     results.hidden = !accounts.length;
     results.replaceChildren(...accounts.map(account => {
       const item = element('li');
@@ -548,26 +557,18 @@ $('#check-companion').addEventListener('click', async event => {
 function refreshScope() {
   const days = Number($('#fetch-days').value);
   const limit = Number($('#fetch-limit').value);
-  return {days, limit, useBrowser: days === 0 && limit <= 15};
+  return {days, limit, useBrowser: $('#fetch-source').value === 'browser'};
 }
 
 function showRefreshSource() {
   const {useBrowser} = refreshScope();
-  $('#fetch-visible').hidden = useBrowser;
   $('#fetch-source-note').textContent = useBrowser
-    ? 'Reads recent posts that X shows in this browser. X may ask you to sign in.'
-    : 'This range or limit needs the X API. Fetch latest visible posts to use your browser’s X session instead.';
+    ? 'Filters the posts X displays by your selected range and limit. Older posts may be missing. Sign in only if X asks.'
+    : 'Uses the optional companion and an X app token for deeper history. X API coverage and charges may apply.';
 }
 
-for (const selector of ['#fetch-days', '#fetch-limit']) $(selector).addEventListener('input', showRefreshSource);
+$('#fetch-source').addEventListener('change', showRefreshSource);
 showRefreshSource();
-$('#fetch-visible').addEventListener('click', () => {
-  if (refreshing) return;
-  $('#fetch-days').value = '0';
-  $('#fetch-limit').value = String(Math.min(15, Math.max(1, Math.trunc(Number($('#fetch-limit').value) || 15))));
-  showRefreshSource();
-  $('#refresh').click();
-});
 
 $('#refresh').addEventListener('click', async () => {
   const isBookmarks = view === 'bookmarks';
@@ -588,7 +589,6 @@ $('#refresh').addEventListener('click', async () => {
   }
   refreshing = true;
   $('#refresh').disabled = true;
-  $('#fetch-visible').disabled = true;
   $('#refresh').textContent = 'Refreshing…';
   $('#refresh-errors').replaceChildren();
   $('#refresh-errors').hidden = true;
@@ -606,7 +606,7 @@ $('#refresh').addEventListener('click', async () => {
       try {
         let posts;
         if (isBookmarks) posts = (await readPage(source.url)).posts;
-        else if (scope.useBrowser) posts = await readVisiblePublicPosts(source.handle, scope.limit);
+        else if (scope.useBrowser) posts = await readVisiblePublicPosts(source.handle, scope);
         else posts = await readPublicPosts(source.handle, fetch, scope);
         added += await ingest(posts, source);
         scanned++;
@@ -631,7 +631,6 @@ $('#refresh').addEventListener('click', async () => {
   } finally {
     refreshing = false;
     $('#refresh').disabled = false;
-    $('#fetch-visible').disabled = false;
     render();
   }
 });
