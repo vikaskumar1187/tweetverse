@@ -7,7 +7,7 @@ import {openDatabase} from '../companion/database.mjs';
 import {createPublicReader, createCompanion, createAccountSearch} from '../companion/server.mjs';
 import {accountsInCategory} from '../feed.mjs';
 import {findAccounts} from '../public-feed.mjs';
-import {makeSeries, seriesMarkdown} from '../series.mjs';
+import {deleteLocalDraft, importLocalDrafts, listLocalDrafts, makeSeries, saveLocalDraft, seriesMarkdown} from '../series.mjs';
 
 const post = {url:'https://x.com/creator/status/10', text:'Original text\nSecond line', date:'2026-12-11T00:00:00Z'};
 
@@ -177,5 +177,35 @@ test('historical refresh forwards a one-year window, paginates and isolates late
     assert.equal(requests.length, 3);
   } finally {
     database.close();
+  }
+});
+
+test('browser drafts save, reopen, update, delete and import without a companion', async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {locks: {request: (_name, work) => work()}}});
+  const entries = {'post:sample': {id:'sample'}};
+  const storage = {
+    get: async keys => keys == null ? structuredClone(entries) :
+      Object.fromEntries([keys].flat().filter(key => key in entries).map(key => [key, structuredClone(entries[key])])),
+    set: async changes => Object.assign(entries, structuredClone(changes)),
+    remove: async key => { delete entries[key]; }
+  };
+  try {
+    const first = await saveLocalDraft({title:'First', days:1, posts:[post]}, null, storage);
+    assert.deepEqual(await listLocalDrafts(storage), [first]);
+    const edited = await saveLocalDraft({...first, title:'Edited'}, first, storage);
+    assert.equal(edited.id, first.id);
+    await assert.rejects(saveLocalDraft(first, first, storage), /changed or was deleted/);
+    assert.equal(await importLocalDrafts([first], storage), 0);
+    assert.equal((await listLocalDrafts(storage))[0].title, 'Edited');
+    const legacy = {...first, id: crypto.randomUUID()};
+    assert.equal(await importLocalDrafts([legacy], storage), 1);
+    assert.equal(await importLocalDrafts([legacy], storage), 0);
+    await deleteLocalDraft(edited, storage);
+    assert.deepEqual((await listLocalDrafts(storage)).map(draft => draft.id), [legacy.id]);
+    assert.deepEqual(entries['post:sample'], {id:'sample'});
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
   }
 });

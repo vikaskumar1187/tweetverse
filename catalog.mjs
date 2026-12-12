@@ -12,6 +12,11 @@ export function postLink(value) {
   }
 }
 
+export function accountHandle(input) {
+  const handle = input.trim().replace(/^@/, '').toLowerCase();
+  return /^[a-z0-9_]{1,15}$/.test(handle) ? handle : null;
+}
+
 export function topicsFrom(value) {
   return [...new Set(value.split(',').map(topic => topic.trim().replace(/\s*(?:→|>)\s*/gu, ' → ').toLowerCase()).filter(Boolean))];
 }

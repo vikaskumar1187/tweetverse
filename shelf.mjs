@@ -1,12 +1,12 @@
 import {extensionApi} from './webextension.mjs';
-import {element, external, getAll, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
+import {accountHandle, element, external, getAll, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
 
 import {changeRecord, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from './feed.mjs';
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
 import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl} from './x-reader.mjs';
 
 import {categoryChange, findTopicRecords, inTopic, topicPaths, withParents} from './topics.mjs';
-import {makeSeries, seriesMarkdown} from './series.mjs';
+import {deleteLocalDraft, importLocalDrafts, listLocalDrafts, makeSeries, saveLocalDraft, seriesMarkdown} from './series.mjs';
 
 const $ = selector => document.querySelector(selector);
 const controls = ['#query', '#person', '#topic'].map($);
@@ -419,15 +419,22 @@ $('#account-search').addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.currentTarget;
   const query = new FormData(form).get('query').trim();
-  const button = form.querySelector('button');
+  const buttons = [...form.querySelectorAll('button')];
   const status = $('#account-search-status');
   const results = $('#account-results');
   results.hidden = true;
   results.replaceChildren();
-  button.disabled = true;
-  status.textContent = 'Searching X accounts…';
+  for (const button of buttons) button.disabled = true;
+  status.textContent = 'Looking up account…';
   try {
     if (!query) throw new Error('Enter a name or @handle.');
+    if (event.submitter?.value !== 'name') {
+      const handle = accountHandle(query);
+      if (!handle) throw new Error('Enter an exact X handle, or use Search by name.');
+      useAccount(handle);
+      status.textContent = `Ready to add @${handle}. Choose categories if needed, then click Save account.`;
+      return;
+    }
     if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to search X accounts.');
     const accounts = await findAccounts(query);
     status.textContent = accounts.length ? `${accounts.length} results` : 'No matching accounts found.';
@@ -448,7 +455,7 @@ $('#account-search').addEventListener('submit', async event => {
   } catch (error) {
     status.textContent = error.message;
   } finally {
-    button.disabled = false;
+    for (const button of buttons) button.disabled = false;
   }
 });
 
@@ -471,8 +478,8 @@ function onSubmit(selector, submit) {
 }
 
 onSubmit('#follow', async data => {
-  const handle = data.get('handle').trim().replace(/^@/, '').toLowerCase();
-  if (!/^[a-z0-9_]{1,15}$/.test(handle)) throw new Error('Enter an X handle with up to 15 letters, numbers, or underscores.');
+  const handle = accountHandle(data.get('handle'));
+  if (!handle) throw new Error('Enter an X handle with up to 15 letters, numbers, or underscores.');
   await navigator.locks.request('tweetverse-catalog', () => put(`person:${handle}`, {handle, topics: topicPaths(topicsFrom(data.get('topics')))}));
   await refresh();
   return `Added @${handle}. Choose the account in Inbox to view its posts.`;
@@ -636,8 +643,8 @@ $('#export').addEventListener('click', () => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-extensionApi().storage.onChanged.addListener((_changes, area) => {
-  if (area === 'local') refresh().catch(report);
+extensionApi().storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && Object.keys(changes).some(key => !key.startsWith('draft:'))) refresh().catch(report);
 });
 navigator.locks.request('tweetverse-catalog', async () => {
   const values = await extensionApi().storage.local.get([
@@ -821,9 +828,7 @@ $('#series-clear').addEventListener('click', () => loadDraft());
 seriesForm.addEventListener('submit', handleSeriesAction(() => previewSeries(currentSeries())));
 $('#series-save').addEventListener('click', handleSeriesAction(async () => {
   const draft = currentSeries();
-  if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to save drafts.');
-  const {draft: saved} = await seriesRequest({...draft, updated: savedDraft?.updated}, {id: savedDraft?.id});
-  savedDraft = saved;
+  savedDraft = await saveLocalDraft(draft, savedDraft);
   draftDirty = false;
   seriesStatus.textContent = 'Draft saved locally.';
   await refreshDraftList();
@@ -839,7 +844,7 @@ function downloadSeries(draft) {
 }
 
 async function refreshDraftList() {
-  const {series} = await seriesRequest();
+  const series = await listLocalDrafts();
   $('#series-saved').replaceChildren(...series.map(draft => {
     const item = element('div', '', 'saved-series');
     item.append(element('span', draft.title),
@@ -848,7 +853,7 @@ async function refreshDraftList() {
       action('Delete', async () => {
         if (!window.confirm(`Delete “${draft.title}”? Its source posts remain in Tweetverse.`)) return;
         try {
-          await seriesRequest(undefined, {id: draft.id, method: 'DELETE'});
+          await deleteLocalDraft(draft);
           if (savedDraft?.id === draft.id) {
             savedDraft = null;
             draftDirty = true;
@@ -865,7 +870,14 @@ async function refreshDraftList() {
 
 $('#series-export').addEventListener('click', handleSeriesAction(() => downloadSeries(currentSeries())));
 $('#series-load').addEventListener('click', handleSeriesAction(async () => {
-  if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to load drafts.');
   const count = await refreshDraftList();
   seriesStatus.textContent = count ? `${count} saved drafts.` : 'No saved drafts yet.';
+}));
+
+$('#series-import').addEventListener('click', handleSeriesAction(async () => {
+  if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to import its drafts.');
+  const {series} = await seriesRequest();
+  const imported = await importLocalDrafts(series);
+  await refreshDraftList();
+  seriesStatus.textContent = imported ? `Imported ${imported} drafts into this browser.` : 'No new companion drafts to import.';
 }));

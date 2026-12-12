@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {matches, mergeRecord, postLink, topicsFrom} from '../catalog.mjs';
+import {accountHandle, matches, mergeRecord, postLink, topicsFrom} from '../catalog.mjs';
 import {changeRecord, dispositionOf, importPost, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from '../feed.mjs';
 import {normalizePosts, readPage, readRenderedPosts, readVisiblePublicPosts} from '../x-reader.mjs';
 
@@ -286,4 +286,12 @@ test('visible X metadata keeps safe links and media while incomplete refreshes p
   assert.equal(refreshed.posts[0].text, root.text);
   assert.equal(refreshed.posts[0].truncated, false);
   assert.deepEqual(refreshed.posts[0].media, rich.media);
+});
+
+test('exact account handles are normalized locally', () => {
+  assert.equal(accountHandle(' @Arpit_Bhayani '), 'arpit_bhayani');
+  assert.equal(accountHandle('Karpathy'), 'karpathy');
+  for (const invalid of ['Alex Xu', '@', '@@karpathy', 'x.com/karpathy', 'a/../b', 'longer_than_fifteen']) {
+    assert.equal(accountHandle(invalid), null);
+  }
 });

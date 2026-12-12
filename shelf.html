@@ -12,7 +12,7 @@
       <h2>Accounts</h2>
       <form id="account-search">
         <label>Find an X account<input name="query" type="search" placeholder="Name or @handle" maxlength="50" required></label>
-        <button>Search</button>
+        <div class="record-actions"><button value="handle">Use handle</button><button value="name" class="secondary">Search by name</button></div>
       </form>
       <p id="account-search-status" role="status"></p>
       <ul id="account-results" aria-label="Account search results" hidden></ul>
@@ -92,7 +92,7 @@
   </form>
   <p id="series-status" role="status"></p>
   <article id="series-preview" hidden></article>
-  <details class="feed-setup"><summary>Saved drafts</summary><button id="series-load" type="button" class="secondary">Load saved drafts</button><div id="series-saved"></div></details>
+  <details class="feed-setup"><summary>Saved drafts</summary><button id="series-load" type="button" class="secondary">Load saved drafts</button> <button id="series-import" type="button" class="secondary">Import old companion drafts</button><div id="series-saved"></div></details>
 </dialog>
 <script type="module" src="shelf.mjs"></script>
 </body>

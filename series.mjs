@@ -1,3 +1,4 @@
+import {extensionApi} from './webextension.mjs';
 import {postLink} from './catalog.mjs';
 
 export function makeSeries(title, days, posts, introduction = '') {
@@ -35,4 +36,56 @@ export function seriesMarkdown(series) {
       post.text ? post.text.split(/\r?\n/).map(line => '> ' + escape(line)).join('\n') : '*Original link only.*'
     ].filter(Boolean).join('\n\n'))
   ].filter(Boolean).join('\n\n') + '\n';
+}
+
+const draftPrefix = 'draft:';
+
+export async function listLocalDrafts(storage = extensionApi().storage.local) {
+  return Object.entries(await storage.get(null))
+    .filter(([key]) => key.startsWith(draftPrefix))
+    .map(([, draft]) => draft)
+    .sort((left, right) => right.updated.localeCompare(left.updated));
+}
+
+export function saveLocalDraft(draft, previous = null, storage = extensionApi().storage.local) {
+  return navigator.locks.request('tweetverse-drafts', async () => {
+    const id = previous?.id ?? crypto.randomUUID();
+    const key = draftPrefix + id;
+    if (previous) {
+      const current = (await storage.get(key))[key];
+      if (!current || current.updated !== previous.updated) throw new Error('This draft changed or was deleted elsewhere. Export your edits or reopen the draft.');
+    }
+    const previousTime = previous ? Date.parse(previous.updated) : 0;
+    const updated = new Date(Math.max(Date.now(), previousTime + 1)).toISOString();
+    const saved = {...makeSeries(draft.title, draft.days, draft.posts, draft.introduction), id, updated};
+    await storage.set({[key]: saved});
+    return saved;
+  });
+}
+
+export function deleteLocalDraft(draft, storage = extensionApi().storage.local) {
+  return navigator.locks.request('tweetverse-drafts', async () => {
+    const key = draftPrefix + draft.id;
+    const current = (await storage.get(key))[key];
+    if (!current || current.updated !== draft.updated) throw new Error('This draft changed or was deleted elsewhere. Reload saved drafts.');
+    await storage.remove(key);
+  });
+}
+
+export function importLocalDrafts(drafts, storage = extensionApi().storage.local) {
+  return navigator.locks.request('tweetverse-drafts', async () => {
+    if (!Array.isArray(drafts)) throw new Error('The companion did not return a draft list.');
+    const entries = Object.fromEntries(drafts.map(draft => {
+      if (!/^[0-9a-f-]{36}$/i.test(draft.id)) throw new Error('A companion draft has an invalid ID.');
+      const value = makeSeries(draft.title, draft.days, draft.posts, draft.introduction);
+      const updated = Number.isFinite(Date.parse(draft.updated)) ? new Date(draft.updated).toISOString() : new Date().toISOString();
+      return [draftPrefix + draft.id, {...value, id: draft.id, updated}];
+    }));
+    const keys = Object.keys(entries);
+    if (!keys.length) return 0;
+    const current = await storage.get(keys);
+    for (const key of keys) if (current[key]) delete entries[key];
+    if (Object.keys(entries).length) await storage.set(entries);
+    return Object.keys(entries).length;
+  });
 }

@@ -1,4 +1,4 @@
-# Tweetverse 1.5.0
+# Tweetverse 1.6.0
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -31,12 +31,12 @@ From the extracted extension directory, run the bundled companion with Node.js 2
 node companion/server.mjs
 ```
 
-The companion listens on `127.0.0.1:43127`. It creates its SQLite database at `companion/tweetverse.sqlite` by default. Set `TWEETVERSE_DB` to an absolute path outside the extracted folder if you want drafts and cache to carry across updates. Preview and Markdown export work without starting the companion.
+The companion listens on `127.0.0.1:43127`. It creates its SQLite database at `companion/tweetverse.sqlite` by default. Set `TWEETVERSE_DB` to an absolute path outside the extracted folder if you want a legacy draft database or API cache to carry across updates. Series Studio works without starting the companion.
 
-- **Find accounts.** In Accounts, search X by name or @handle, then select a result and save it with zero or more comma-separated categories. Search and refresh use the credential described below. You can still enter a handle manually.
+- **Find accounts.** In Accounts, search X by name or @handle, then select a result and save it with zero or more comma-separated categories. Search and refresh use the credential described below. If you know the exact handle, choose **Use handle**, then **Save account**. This path needs no X login or companion.
 - **Public refresh.** Set `X_APP_BEARER_TOKEN` privately in the companion environment before starting it. Use the app-only bearer token for an X developer app with timeline access and billing configured. X API reads may incur charges. The token stays in the companion process. Choose an Inbox category to refresh only its accounts, or All categories for the combined inbox. Starter accounts are added once: Alex Xu and Arpit Bhayani in System Design, @golang in Go, and Karpathy in AI. In Inbox, choose a person, a category, or both. Fetch public posts supports the latest available posts or a 7-, 30-, 90-, or 365-day window, with a limit of 1–500 posts per account (15 by default). Results are newest first and subject to X timeline coverage. The companion caches each account/range/limit separately for two minutes. Use Advanced X API setup → Check connection to distinguish a stopped companion from a missing credential.
 - **Series.** Filter posts, choose **Add filtered posts** in Series Studio or add individual posts, enter a title and an optional day count, then preview. The day count describes the series. Use the date filter to choose dated posts already in your collection. Reorder entries, add notes, and select replies individually. Each source links to its conversation on X. Save a draft, then open **Saved drafts** to edit, export, or delete it.
-- **Personal data.** X Bookmarks still uses your signed-in browser session. Account lists, review choices and saved posts remain in extension storage. SQLite holds Series drafts and temporary API results. Personal login and sync are future work.
+- **Personal data.** X Bookmarks still uses your signed-in browser session. Account lists, review choices, saved posts and Series Studio drafts stay in browser extension storage. The optional companion database holds temporary API results and any legacy drafts. Personal login and sync are future work.
 
 ## Architecture
 
@@ -45,7 +45,7 @@ The companion listens on `127.0.0.1:43127`. It creates its SQLite database at `c
 - `feed.mjs` manages source membership and review state. Writes serialize across extension pages via one Web Lock.
 - `capture.mjs` and `shelf.mjs` implement the extension popup and reading workspace.
 
-Records from the prototype keep their IDs and remain readable. The release uses native Chrome Manifest V3 and JavaScript modules with no external runtime packages or model integration. Public refresh and SQLite persistence use the bundled Node.js companion.
+Records from the prototype keep their IDs and remain readable. The release uses native Chrome Manifest V3 and JavaScript modules with no external runtime packages or model integration. Advanced public refresh uses the bundled Node.js companion.
 
 ## Tests
 
@@ -72,15 +72,21 @@ The Firefox package uses the same feed and storage code as Chrome. Firefox for A
 - Open **Find by topic**, type a topic, and choose **Posts and threads**, **Threads**, or **Posts**. This searches text, tags, and notes already in Tweetverse. Results matched inside a collected thread show an excerpt. Ignored and archived items remain available through their own views.
 - In **Categories**, create a parent or subcategory, edit it, or delete its links. Assign multiple categories to an account using commas, with a full path such as `Go → Concurrency` for a subcategory.
 - Use **Tag post or add a note** to tag an individual post separately from its author's categories. To build a draft, filter by topic and use **Add filtered posts** in Series Studio.
-- In **Inbox**, a parent category includes accounts assigned to its children. A subcategory refresh includes only that subcategory's accounts. The companion is needed for downloading fresh public posts; local topic search and tagging work independently.
+- In **Inbox**, a parent category includes accounts assigned to its children. A subcategory refresh includes only that subcategory's accounts. Latest visible refresh uses X in your browser. Local topic search and tagging work independently.
 
 ## Test the build
 
 1. Install it in a test browser profile. Open **Find by topic**, save a link using the sidebar, and confirm topic search can find that saved item.
-2. Add the saved link to Series Studio. Enter a title, add a note, and preview. Use the local companion to save, reopen, edit, and delete a disposable draft. These steps require no X credential.
+2. Add the saved link to Series Studio. Enter a title, add a note, and preview. Save, reopen, edit, and delete a disposable draft without starting the companion. These steps require no X credential.
 3. With a separately configured app credential, test account lookup and Inbox refresh. Use a test X account for bookmarks and browser capture when checking those paths.
 
-The app credential belongs in the companion's environment. Access to the companion is local to this machine. SQLite drafts are not encrypted; on POSIX the companion restricts the database file to its owner. The archive excludes local databases, exports, and environment files. Exported notes and bookmark records can contain private material if you choose to include them.
+The app credential belongs in the companion's environment. Access to the companion is local to this machine. The browser profile controls access to local drafts. On POSIX the companion restricts the legacy database file to its owner. The archive excludes local databases, exports, and environment files. Exported notes and bookmark records can contain private material if you choose to include them.
 
 ## Rich posts
 Refresh existing accounts to enrich older text-only cards. Inbox and the reader show links, avatars, images and video previews when X exposes them. Show more opens the reader and tries the original post for fuller text. View on X is available for the original, unavailable media and video playback.
+
+## Extension-only workflows
+
+Use **Use handle** for a known X handle, and **Search by name** for the optional X API lookup. You can organize accounts and previously collected posts, and create, save, edit, or export Series Studio drafts without X sign-in or a companion. Drafts are saved in local browser storage for this extension. Use **Saved drafts → Import old companion drafts** once to copy drafts from a previous companion database. It does not overwrite local copies or delete the originals.
+
+Live refresh depends on what X displays in your browser. The companion is used for X API account discovery and historical fetching, or to import legacy drafts.
