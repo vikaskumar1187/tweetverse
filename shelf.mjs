@@ -327,8 +327,8 @@ function render() {
     && (view === 'inbox' || inTopic(record.topics, topic))
     && matches(record, query, person, ''));
   visible = visible.filter(dated);
-  const refreshScope = view === 'bookmarks' ? 'bookmarks' : view === 'inbox' ? `inbox:${topic}` : '';
-  const last = refreshTimes[refreshScope];
+  const refreshKey = view === 'bookmarks' ? 'bookmarks' : view === 'inbox' ? `inbox:${topic}` : '';
+  const last = refreshTimes[refreshKey];
   $('#last-refresh').hidden = !last;
   $('#last-refresh').textContent = last ? `Last refreshed ${new Date(last).toLocaleString()}` : '';
   $('#count').textContent = `${visible.length} ${visible.length === 1 ? 'post' : 'posts'}${days ? ` · last ${days} days` : ''}`;
