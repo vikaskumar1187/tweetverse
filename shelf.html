@@ -12,13 +12,14 @@
       <h2>Accounts</h2>
       <form id="account-search">
         <label>Find or add an account<input name="query" type="search" placeholder="Name or @handle" maxlength="50" required></label>
-        <div class="record-actions"><button value="handle">Use handle</button><button value="name" class="secondary">Search saved</button><button value="api" class="secondary">Search X API</button></div>
+        <div class="record-actions"><button value="handle">Use handle</button><button value="name" class="secondary">Search saved</button></div>
+        <details id="advanced-search"><summary>Search X by name</summary><p class="muted">Uses the optional local companion and your X app credentials. X API charges may apply.</p><button value="api" class="secondary">Search X API</button></details>
       </form>
       <p id="account-search-status" role="status"></p>
       <ul id="account-results" aria-label="Account search results" hidden></ul>
       <form id="follow" class="account-edit"><label>X handle<input name="handle" placeholder="@karpathy" required></label><label>Categories<input name="topics" placeholder="Optional · AI, Agents" list="account-categories"></label><datalist id="account-categories"></datalist><button>Save account</button></form>
       <div id="people"></div>
-      <details id="public-setup" class="feed-setup"><summary>Advanced X API setup</summary><p>For historical ranges, higher limits, or account search, open a terminal in the extracted Tweetverse folder and run <code>node companion/server.mjs</code>. Leave it running. Live public posts require an X app bearer token in the companion’s environment.</p><button type="button" class="secondary" id="check-companion">Check connection</button><p id="companion-status" role="status"></p></details>
+      <details id="public-setup" class="feed-setup" hidden><summary>Advanced X API setup</summary><p>For historical ranges, higher limits, or account search, open a terminal in the extracted Tweetverse folder and run <code>node companion/server.mjs</code>. Leave it running. Set an X app bearer token in the companion’s environment. Check API access and billing in your X developer account before using this option. X API requests may incur charges.</p><button type="button" class="secondary" id="check-companion">Check connection</button><p id="companion-status" role="status"></p></details>
     </section>
     <section class="category-manager">
       <h2>Organize</h2>
@@ -64,7 +65,7 @@
     <div class="actions"><span id="count"></span><label id="show-reviewed-label" class="inline" hidden><input id="show-reviewed" type="checkbox"> Show skipped and archived</label><button id="series-from-view" type="button" class="secondary" hidden>Build reading series</button><button id="export" type="button" class="secondary" hidden>Export JSON</button></div>
     <p id="last-refresh" class="muted" hidden></p>
     <p id="status" role="status" aria-live="polite"></p>
-    <ul id="refresh-errors" hidden></ul>
+    <details id="refresh-report" hidden open><summary>Refresh results</summary><ul id="refresh-results"></ul><button id="retry-refresh" type="button" class="secondary" hidden>Retry failed sources</button></details>
     <div id="records"></div>
     <button id="more" class="secondary" type="button" hidden>Show more</button>
   </section>

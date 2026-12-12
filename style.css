@@ -115,7 +115,9 @@ fieldset { min-width: 0; border: 1px solid var(--line); padding: .5rem; border-r
 a, button, input, textarea, select, summary { outline-offset: 3px; }
 :focus-visible { outline: 2px solid #2d6f5c; }
 button:hover:not(:disabled) { filter: brightness(.94); }
-#refresh-errors { color: #893a33; padding-left: 1.4rem; }
+#refresh-results { padding-left: 1.4rem; }
+#refresh-results li + li { margin-top: .45rem; }
+#advanced-search { margin-top: .65rem; }
 dialog {
   width: min(700px, calc(100% - 1.5rem));
   max-height: 90vh;

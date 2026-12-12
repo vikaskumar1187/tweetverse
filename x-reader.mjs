@@ -104,6 +104,12 @@ function pageKey(url) {
 
 class TimelineUnavailable extends Error {}
 
+export class XSignInRequired extends Error {
+  constructor() {
+    super('Sign in to X in this browser profile, then refresh Tweetverse.');
+  }
+}
+
 async function readTimeline(api, tab, wantedPath, timeout) {
   const deadline = Date.now() + timeout;
   let lastSnapshot;
@@ -113,7 +119,7 @@ async function readTimeline(api, tab, wantedPath, timeout) {
     navigation = current.url;
     const currentPath = pageKey(navigation);
     if (/^\/(?:login|i\/flow\/(?:login|signup))(?:\/|$)/i.test(currentPath)) {
-      throw new Error('Sign in to X in this browser profile, then refresh Tweetverse.');
+      throw new XSignInRequired();
     }
     // X can already display a timeline while the tab is still loading other resources.
     if (currentPath) {
@@ -126,7 +132,7 @@ async function readTimeline(api, tab, wantedPath, timeout) {
       } catch {
         // The tab may be navigating while Chrome or Firefox injects the reader.
       }
-      if (snapshot?.signIn) throw new Error('Sign in to X in this browser profile, then refresh Tweetverse.');
+      if (snapshot?.signIn) throw new XSignInRequired();
       if (snapshot?.path?.toLowerCase().replace(/\/$/, '') === wantedPath) {
         lastSnapshot = snapshot;
         const posts = normalizePosts(snapshot.posts);
@@ -141,7 +147,7 @@ async function readTimeline(api, tab, wantedPath, timeout) {
   if (lastSnapshot?.notice) throw new Error(`X says: ${lastSnapshot.notice}`);
   if (lastSnapshot?.articleCount) throw new Error('X displayed posts, but Tweetverse could not read their links.');
   if (pageKey(navigation) && pageKey(navigation) !== wantedPath) {
-    throw new Error('X redirected away from this source. Check the saved handle or sign in to X.');
+    throw new Error('X redirected away from this source. Check the saved handle and try again.');
   }
   throw new TimelineUnavailable('X did not display a timeline during refresh. Try refreshing again in a moment.');
 }

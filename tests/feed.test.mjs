@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {accountHandle, matches, mergeRecord, postLink, topicsFrom} from '../catalog.mjs';
 import {changeRecord, dispositionOf, importPost, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from '../feed.mjs';
-import {collectTimeline, normalizePosts, readPage, readRenderedPosts, readVisiblePublicPosts} from '../x-reader.mjs';
+import {collectTimeline, normalizePosts, readPage, readRenderedPosts, readVisiblePublicPosts, XSignInRequired} from '../x-reader.mjs';
 
 function post(id, date = '2026-12-10T00:00:00Z', handle = 'creator') {
   return {id, handle, date, url: `https://x.com/${handle}/status/${id}`, text: 'Go concurrency'};
@@ -157,7 +157,7 @@ test('refresh identifies sign-in redirects and closes only the tab it opened', a
     }
   };
   try {
-    await assert.rejects(readPage('https://x.com/creator', 0), /Sign in to X/);
+    await assert.rejects(readPage('https://x.com/creator', 0), XSignInRequired);
     assert.deepEqual(removed, [6]);
   } finally {
     delete globalThis.chrome;

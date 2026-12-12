@@ -3,7 +3,7 @@ import {accountHandle, element, external, getAll, matches, mergeRecord, postLink
 
 import {changeRecord, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from './feed.mjs';
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
-import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl} from './x-reader.mjs';
+import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl, XSignInRequired} from './x-reader.mjs';
 
 import {categoryChange, findTopicRecords, inTopic, maxPathDepth, topicPaths, withParents} from './topics.mjs';
 import {deleteLocalDraft, importLocalDrafts, listLocalDrafts, makeSeries, saveLocalDraft, seriesMarkdown} from './series.mjs';
@@ -21,6 +21,7 @@ let editingCategory = '';
 let view = 'inbox';
 let limit = 30;
 let refreshing = false;
+let refreshRun;
 let inboxCategory = '';
 let refreshTimes = {};
 let restoredPreferences = false;
@@ -288,6 +289,8 @@ function render() {
   $('#result-kind-label').hidden = !byTopic;
   $('#refresh').hidden = !['inbox', 'bookmarks'].includes(view);
   $('#fetch-options').hidden = view !== 'inbox';
+  $('#refresh-report').hidden = !refreshRun || refreshRun.view !== view ||
+    (view === 'inbox' && (refreshRun.category !== topic || refreshRun.person !== person));
   $('#open-bookmarks').hidden = view !== 'bookmarks';
   $('#show-reviewed-label').hidden = view !== 'bookmarks';
   $('#series-from-view').hidden = !visible.length || !['topics', 'inbox', 'liked'].includes(view);
@@ -455,7 +458,7 @@ $('#account-search').addEventListener('submit', async event => {
     }
     let accounts;
     if (mode === 'api') {
-      if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to search X accounts.');
+      await publicFeedReady();
       accounts = await findAccounts(query);
     } else {
       const term = query.toLowerCase().replace(/^@/, '').replace(/[^a-z0-9]/g, '');
@@ -563,6 +566,7 @@ async function publicFeedReady() {
     await checkPublicFeed();
     $('#companion-status').textContent = 'Companion connected. An X app credential is configured.';
   } catch (error) {
+    $('#public-setup').hidden = false;
     $('#public-setup').open = true;
     $('#companion-status').textContent = error.message;
     throw error;
@@ -589,15 +593,95 @@ function refreshScope() {
 
 function showRefreshSource() {
   const {useBrowser} = refreshScope();
+  $('#public-setup').hidden = useBrowser && !$('#advanced-search').open;
   $('#fetch-source-note').textContent = useBrowser
     ? 'Scrolls each X timeline to collect more posts within your range and limit. X may restrict older posts or ask you to sign in.'
     : 'Uses the optional companion and an X app token for deeper history. X API coverage and charges may apply.';
 }
 
 $('#fetch-source').addEventListener('change', showRefreshSource);
+$('#advanced-search').addEventListener('toggle', showRefreshSource);
 showRefreshSource();
 
-$('#refresh').addEventListener('click', async () => {
+function renderRefreshResults(run) {
+  $('#refresh-results').replaceChildren(...run.sources.flatMap(source => {
+    const result = run.results.get(source.url);
+    if (!result) return [];
+    const row = element('li');
+    row.append(element('strong', source.label), document.createTextNode(` · ${result.message}`));
+    if (result.signIn) row.append(document.createTextNode(' '), external('Sign in to X ↗', 'https://x.com/i/flow/login'));
+    return [row];
+  }));
+  $('#retry-refresh').hidden = ![...run.results.values()].some(result => result.failed);
+  $('#retry-refresh').disabled = refreshing;
+}
+
+async function runRefresh(run, sources) {
+  if (refreshing) return;
+  refreshing = true;
+  $('#refresh').disabled = true;
+  $('#refresh').textContent = 'Refreshing…';
+  $('#refresh-report').open = true;
+  renderRefreshResults(run);
+  status.textContent = 'Connecting to X…';
+  const {scope, isBookmarks, category} = run;
+  try {
+    if (isBookmarks || scope.useBrowser) {
+      if (!await requestXAccess()) throw new Error('Allow access to X to read posts in this browser.');
+    } else {
+      await publicFeedReady();
+    }
+    for (const [index, source] of sources.entries()) {
+      status.textContent = `Refreshing ${source.label} · ${index + 1} of ${sources.length}…`;
+      try {
+        let posts;
+        if (isBookmarks) posts = (await readPage(source.url)).posts;
+        else if (scope.useBrowser) posts = await readVisiblePublicPosts(source.handle, scope);
+        else posts = await readPublicPosts(source.handle, fetch, scope);
+        const added = await ingest(posts, source);
+        let message = `${posts.length} found · ${added} new`;
+        if (!isBookmarks && scope.useBrowser && posts.length < scope.limit) {
+          message += ' · X showed fewer posts within this range during refresh.';
+        }
+        run.results.set(source.url, {message, added});
+      } catch (error) {
+        const signIn = error instanceof XSignInRequired;
+        run.results.set(source.url, {failed: true, signIn,
+          message: signIn ? 'X sign-in needed. Sign in, then retry failed sources.' : error.message});
+      }
+      renderRefreshResults(run);
+      render();
+    }
+    const completed = [...run.results.values()].filter(result => !result.failed);
+    const added = completed.reduce((total, result) => total + result.added, 0);
+    status.textContent = `${completed.length} of ${run.sources.length} sources refreshed · ${added} new posts.`;
+    if (completed.length === run.sources.length) {
+      await navigator.locks.request('tweetverse-catalog', async () => {
+        const key = 'ui:refresh-times';
+        const previous = (await extensionApi().storage.local.get(key))[key] ?? {};
+        await put(key, {...previous, [isBookmarks ? 'bookmarks' : `inbox:${category}`]: new Date().toISOString()});
+      });
+    }
+  } catch (error) {
+    for (const source of sources) {
+      if (!run.results.has(source.url)) run.results.set(source.url, {failed: true, message: 'Refresh could not start.'});
+    }
+    report(error);
+  } finally {
+    refreshing = false;
+    $('#refresh').disabled = false;
+    renderRefreshResults(run);
+    render();
+  }
+}
+
+$('#retry-refresh').addEventListener('click', () => {
+  if (!refreshRun || refreshing || $('#refresh-report').hidden) return;
+  runRefresh(refreshRun, refreshRun.sources.filter(source => refreshRun.results.get(source.url)?.failed));
+});
+
+$('#refresh').addEventListener('click', () => {
+  if (refreshing) return;
   const isBookmarks = view === 'bookmarks';
   const category = view === 'inbox' ? $('#topic').value : '';
   const person = $('#person').value;
@@ -614,52 +698,8 @@ $('#refresh').addEventListener('click', async () => {
     status.textContent = category ? 'Add an account to this category before refreshing.' : 'Add an account before refreshing the inbox.';
     return;
   }
-  refreshing = true;
-  $('#refresh').disabled = true;
-  $('#refresh').textContent = 'Refreshing…';
-  $('#refresh-errors').replaceChildren();
-  $('#refresh-errors').hidden = true;
-  status.textContent = 'Opening X sources…';
-  let added = 0;
-  let scanned = 0;
-  try {
-    if (isBookmarks || scope.useBrowser) {
-      if (!await requestXAccess()) throw new Error('Allow access to X to read posts in this browser.');
-    } else {
-      await publicFeedReady();
-    }
-    for (const [index, source] of sources.entries()) {
-      status.textContent = `Refreshing ${source.label} · ${index + 1} of ${sources.length}…`;
-      try {
-        let posts;
-        if (isBookmarks) posts = (await readPage(source.url)).posts;
-        else if (scope.useBrowser) posts = await readVisiblePublicPosts(source.handle, scope);
-        else posts = await readPublicPosts(source.handle, fetch, scope);
-        added += await ingest(posts, source);
-        scanned++;
-      } catch (error) {
-        const failure = element('li');
-        failure.append(external(source.label, source.url), document.createTextNode(` · ${error.message}`));
-        $('#refresh-errors').append(failure);
-        $('#refresh-errors').hidden = false;
-      }
-    }
-    const sourceLabel = !isBookmarks && scope.useBrowser ? ' from visible X timelines' : '';
-    status.textContent = `${scanned} of ${sources.length} sources refreshed${sourceLabel} · ${added ? `${added} new posts` : 'No new posts'}.`;
-    if (scanned === sources.length) {
-      await navigator.locks.request('tweetverse-catalog', async () => {
-        const key = 'ui:refresh-times';
-        const previous = (await extensionApi().storage.local.get(key))[key] ?? {};
-        await put(key, {...previous, [isBookmarks ? 'bookmarks' : `inbox:${category}`]: new Date().toISOString()});
-      });
-    }
-  } catch (error) {
-    report(error);
-  } finally {
-    refreshing = false;
-    $('#refresh').disabled = false;
-    render();
-  }
+  refreshRun = {view, category, person, isBookmarks, scope, sources, results: new Map()};
+  runRefresh(refreshRun, sources);
 });
 $('#export').addEventListener('click', () => {
   const url = URL.createObjectURL(new Blob([JSON.stringify({version: 1, records: visible}, null, 2)], {type: 'application/json'}));
