@@ -146,13 +146,37 @@ async function readTimeline(api, tab, wantedPath, timeout) {
   throw new TimelineUnavailable('X did not display a timeline during refresh. Try refreshing again in a moment.');
 }
 
-export async function readPage(url, timeout = 30000) {
+export async function collectTimeline(initial, next, {handle, limit, cutoff}) {
+  const posts = new Map();
+  let batch = initial;
+  let idle = 0;
+  for (let step = 0; ; step++) {
+    const size = posts.size;
+    let older = 0;
+    for (const post of batch) {
+      if (post.handle !== handle) continue;
+      const date = Date.parse(post.date);
+      if (cutoff && date < cutoff) {
+        older++;
+      } else if (!cutoff || date >= cutoff) {
+        posts.set(post.id, mergePost(posts.get(post.id), post));
+      }
+    }
+    idle = posts.size === size ? idle + 1 : 0;
+    if (posts.size >= limit || older >= 3 || idle >= 4 || step >= 30) break;
+    batch = await next();
+    if (!batch) break;
+  }
+  return [...posts.values()];
+}
+
+export async function readPage(url, timeout = 30000, collection) {
   const api = extensionApi();
   const wantedPath = pageKey(url);
   if (!wantedPath) throw new Error('Open a valid X source.');
   const existing = (await api.tabs.query({url: 'https://x.com/*', currentWindow: true}))
     .find(tab => pageKey(tab.url) === wantedPath && !tab.incognito);
-  if (existing) {
+  if (existing && !collection) {
     try {
       return await readTimeline(api, existing, wantedPath, Math.min(timeout, 4000));
     } catch (error) {
@@ -163,14 +187,39 @@ export async function readPage(url, timeout = 30000) {
   const [origin] = await api.tabs.query({active: true, currentWindow: true});
   const worker = await api.tabs.create({url, active: false});
   try {
+    let initial;
     try {
-      return await readTimeline(api, worker, wantedPath, Math.min(timeout, 6500));
+      initial = await readTimeline(api, worker, wantedPath, Math.min(timeout, 6500));
     } catch (error) {
       if (!(error instanceof TimelineUnavailable)) throw error;
+      // Some X timelines only render when the tab is visible.
+      await api.tabs.update(worker.id, {active: true});
+      initial = await readTimeline(api, worker, wantedPath, timeout);
     }
-    // Some X timelines only render when the tab is visible.
-    await api.tabs.update(worker.id, {active: true});
-    return await readTimeline(api, worker, wantedPath, timeout);
+    if (!collection || initial.empty) return initial;
+    const posts = await collectTimeline(initial.posts, async () => {
+      if (pageKey((await api.tabs.get(worker.id)).url) !== wantedPath) return null;
+      try {
+        await api.scripting.executeScript({
+          target: {tabId: worker.id},
+          func: path => {
+            if (location.pathname.toLowerCase().replace(/\/$/, '') === path) {
+              window.scrollBy(0, Math.max(400, window.innerHeight * 0.8));
+            }
+          },
+          args: [wantedPath]
+        });
+        await new Promise(resolve => setTimeout(resolve, 750));
+        const [frame] = await api.scripting.executeScript({
+          target: {tabId: worker.id}, func: readRenderedPosts, args: [true]
+        });
+        if (frame?.result?.path?.toLowerCase().replace(/\/$/, '') !== wantedPath || frame.result.signIn) return null;
+        return normalizePosts(frame.result.posts);
+      } catch {
+        return null;
+      }
+    }, collection);
+    return {posts, empty: !posts.length};
   } finally {
     const current = await api.tabs.get(worker.id).catch(() => null);
     if (current?.active && origin?.id !== undefined) {
@@ -182,8 +231,8 @@ export async function readPage(url, timeout = 30000) {
 
 export async function readVisiblePublicPosts(handle, {limit, days = 0}, reader = readPage) {
   if (!/^[a-z0-9_]{1,15}$/.test(handle)) throw new Error('Enter a valid X handle.');
-  const {posts} = await reader(`https://x.com/${handle}`);
-  const cutoff = Date.now() - days * 86_400_000;
+  const cutoff = days ? Date.now() - days * 86_400_000 : 0;
+  const {posts} = await reader(`https://x.com/${handle}`, 30000, {handle, limit, cutoff});
   return posts.filter(post => post.handle === handle && (!days || Date.parse(post.date) >= cutoff))
     .sort((left, right) => (Date.parse(right.date) || 0) - (Date.parse(left.date) || 0))
     .slice(0, limit);

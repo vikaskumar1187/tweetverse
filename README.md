@@ -1,4 +1,4 @@
-# Tweetverse 1.6.1
+# Tweetverse 1.7.0
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -21,7 +21,7 @@ Open any individual X post and use the extension popup to save it with the repli
 
 ## Refresh without setup
 
-Open Inbox, leave Source on **Visible on X**, and click **Refresh inbox**. Grant X site access when prompted. Tweetverse uses the selected account, category, date range, and maximum to filter the posts X displays in your browser. X may require sign-in. This works without a companion or app token and is limited to what X renders.
+Open Inbox, leave Source on **Visible on X**, and click **Refresh inbox**. Grant X site access when prompted. Tweetverse uses the selected account, category, date range, and maximum to collect posts as it scrolls through the timeline. The browser reader stops at your limit, repeated empty batches, or its per-account scroll cap. X may require sign-in. This works without a companion or app token and is limited to what X renders.
 
 ## Advanced X API and Series Studio
 
@@ -70,9 +70,9 @@ The Firefox package uses the same feed and storage code as Chrome. Firefox for A
 ## Find by topic and organize the inbox
 
 - Open **Find by topic**, type a topic, and choose **Posts and threads**, **Threads**, or **Posts**. This searches text, tags, and notes already in Tweetverse. Results matched inside a collected thread show an excerpt. Ignored and archived items remain available through their own views.
-- In **Categories**, create a parent or subcategory, edit it, or delete its links. Assign multiple categories to an account using commas, with a full path such as `Go → Concurrency` for a subcategory.
-- Use **Tag post or add a note** to tag an individual post separately from its author's categories. To build a draft, filter by topic and use **Add filtered posts** in Series Studio.
-- In **Inbox**, a parent category includes accounts assigned to its children. A subcategory refresh includes only that subcategory's accounts. Latest visible refresh uses X in your browser. Local topic search and tagging work independently.
+- In **Organize**, select **Account categories** or **Post topics**. Create, rename, or delete branches with up to eight levels. Assign multiple categories to an account using commas, with a full path such as `Go → Concurrency` for a subcategory.
+- Use **Tag post or add a note** to tag an individual post separately from its author's categories. To build a draft, filter by topic and choose **Build reading series**. Arrange the posts, add day labels and notes, then preview, save, or export Markdown.
+- In **Inbox**, a parent category includes accounts assigned to its children. A subcategory refresh includes its accounts and accounts in its descendants. Latest visible refresh uses X in your browser. Local topic search and tagging work independently.
 
 ## Test the build
 

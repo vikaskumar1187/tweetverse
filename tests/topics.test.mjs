@@ -41,3 +41,24 @@ test('rename moves links in one write; deletion preserves posts and unrelated li
   assert.deepEqual(removed['post:1'], {topics: ['system design'], note: 'Keep'});
   assert.deepEqual(removed.categories, ['system design']);
 });
+
+test('nested paths include all ancestors and match descendants without matching siblings', () => {
+  const labels = topicPaths(['Lang/Go/Interfaces', 'Lang > Go > Interfaces']);
+  assert.deepEqual(withParents(labels), ['lang', 'lang → go', 'lang → go → interfaces']);
+  assert.equal(inTopic(labels, 'lang → go'), true);
+  assert.equal(inTopic(labels, 'lang → rust'), false);
+  assert.throws(() => topicPaths(['a/b/c/d/e/f/g/h/i']), /up to 8 levels/);
+});
+
+test('post topic edits leave the matching account category alone', () => {
+  const entries = {
+    categories: ['go'],
+    'post-topics': ['go'],
+    'person:ada': {topics: ['go']},
+    'post:1': {topics: ['go → interfaces']}
+  };
+  assert.deepEqual(categoryChange(entries, 'go', 'golang', 'post'), {
+    'post-topics': ['golang'],
+    'post:1': {topics: ['golang → interfaces']}
+  });
+});

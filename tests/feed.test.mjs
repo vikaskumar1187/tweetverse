@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import test from 'node:test';
 import {accountHandle, matches, mergeRecord, postLink, topicsFrom} from '../catalog.mjs';
 import {changeRecord, dispositionOf, importPost, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from '../feed.mjs';
-import {normalizePosts, readPage, readRenderedPosts, readVisiblePublicPosts} from '../x-reader.mjs';
+import {collectTimeline, normalizePosts, readPage, readRenderedPosts, readVisiblePublicPosts} from '../x-reader.mjs';
 
 function post(id, date = '2026-12-10T00:00:00Z', handle = 'creator') {
   return {id, handle, date, url: `https://x.com/${handle}/status/${id}`, text: 'Go concurrency'};
@@ -303,4 +303,23 @@ test('visible refresh applies the date range before the limit', async () => {
   assert.deepEqual(recent.map(item => item.id), ['3']);
   const yearly = await readVisiblePublicPosts('creator', {limit: 2, days: 365}, reader);
   assert.deepEqual(yearly.map(item => item.id), ['3', '2']);
+});
+
+test('scroll collection retains posts across virtualized timeline batches and stops at the limit', async () => {
+  const batches = [[post('1'), post('2'), post('3', undefined, 'other')], [post('2'), post('4')]];
+  let reads = 0;
+  const result = await collectTimeline(batches[0], async () => batches[++reads], {handle: 'creator', limit: 3, cutoff: 0});
+  assert.deepEqual(result.map(item => item.id), ['1', '2', '4']);
+  assert.equal(reads, 1);
+});
+
+test('scroll collection stops on repeated snapshots and preserves the available posts', async () => {
+  const batch = [post('1')];
+  let reads = 0;
+  const result = await collectTimeline(batch, async () => {
+    reads++;
+    return batch;
+  }, {handle: 'creator', limit: 500, cutoff: 0});
+  assert.equal(reads, 4);
+  assert.deepEqual(result.map(item => item.id), ['1']);
 });

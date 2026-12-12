@@ -22,8 +22,14 @@ export function findTopicRecords(records, query, kind = '', topic = '') {
   }).sort((left, right) => right.rank - left.rank);
 }
 
+export const maxPathDepth = 8;
+
 export function topicPaths(values) {
-  return [...new Set(values.map(value => value.trim().replace(/\s*(?:→|>)\s*/gu, ' → ').toLowerCase()).filter(Boolean))];
+  const paths = values.map(value => normalize(value).split(/\s*[→>/]\s*/u));
+  if (paths.some(parts => parts.length > maxPathDepth || parts.some(part => !part))) {
+    throw new Error(`Use up to ${maxPathDepth} levels with a name at every level.`);
+  }
+  return [...new Set(paths.map(parts => parts.join(' → ')))];
 }
 
 export function inTopic(labels, topic) {
@@ -31,21 +37,21 @@ export function inTopic(labels, topic) {
 }
 
 export function withParents(labels) {
-  return [...new Set(labels.flatMap(label => label.includes(' → ') ? [label.split(' → ')[0], label] : [label]))].sort((left, right) => {
-    const [leftParent, leftChild = ''] = left.split(' → ');
-    const [rightParent, rightChild = ''] = right.split(' → ');
-    return leftParent.localeCompare(rightParent) || leftChild.localeCompare(rightChild);
-  });
+  return [...new Set(labels.flatMap(label => {
+    const parts = label.split(' → ');
+    return parts.map((_, index) => parts.slice(0, index + 1).join(' → '));
+  }))].sort((left, right) => left.localeCompare(right));
 }
 
-export function categoryChange(entries, original, replacement) {
+export function categoryChange(entries, original, replacement, kind) {
   const descendants = label => label === original || label.startsWith(`${original} → `);
   const rewrite = values => [...new Set(values.flatMap(label => descendants(label)
     ? replacement ? [replacement + label.slice(original.length)] : []
     : [label]))];
-  const changes = {categories: rewrite(entries.categories ?? [])};
+  const tree = kind === 'post' ? 'post-topics' : 'categories';
+  const changes = {[tree]: rewrite(entries[tree] ?? [])};
   for (const [key, record] of Object.entries(entries)) {
-    if ((key.startsWith('post:') || key.startsWith('person:')) && record.topics?.some(descendants)) {
+    if ((kind ? key.startsWith(kind + ':') : /^(?:post|person):/.test(key)) && record.topics?.some(descendants)) {
       changes[key] = {...record, topics: rewrite(record.topics)};
     }
   }

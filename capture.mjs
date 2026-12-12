@@ -1,3 +1,4 @@
+import {topicPaths} from './topics.mjs';
 import {extensionApi} from './webextension.mjs';
 import {element, mergeRecord, postLink, topicsFrom} from './catalog.mjs';
 
@@ -72,7 +73,7 @@ async function initialize() {
         for (const entry of root ? [root] : selected) {
           const key = `post:${entry.id}`;
           const previous = existing[key];
-          const record = mergeRecord(previous, entry, root ? selected : [entry], topicsFrom(data.get('topics')), data.get('note').trim());
+          const record = mergeRecord(previous, entry, root ? selected : [entry], topicPaths(topicsFrom(data.get('topics'))), data.get('note').trim());
           changes[key] = {...record, archived: false, disposition: 'liked'};
         }
         await extensionApi().storage.local.set(changes);

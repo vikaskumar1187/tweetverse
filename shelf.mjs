@@ -5,7 +5,7 @@ import {changeRecord, dispositionOf, ingest, sortNewest, starterAccountUpdates, 
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
 import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl} from './x-reader.mjs';
 
-import {categoryChange, findTopicRecords, inTopic, topicPaths, withParents} from './topics.mjs';
+import {categoryChange, findTopicRecords, inTopic, maxPathDepth, topicPaths, withParents} from './topics.mjs';
 import {deleteLocalDraft, importLocalDrafts, listLocalDrafts, makeSeries, saveLocalDraft, seriesMarkdown} from './series.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -15,7 +15,8 @@ let records = [];
 let visible = [];
 let people = [];
 let categories = [];
-let explicitCategories = [];
+let postTopics = [];
+let visibleExcerpts = new Map();
 let editingCategory = '';
 let view = 'inbox';
 let limit = 30;
@@ -196,17 +197,20 @@ function renderRecord(record, excerpt = '') {
   const form = element('form');
   const topics = element('input');
   topics.value = record.topics.join(', ');
-  topics.placeholder = 'Go → Concurrency, System Design';
+  topics.placeholder = 'Lang/Go/Interfaces, Distributed Systems';
   const note = element('textarea');
   note.value = record.note;
-  const topicsLabel = element('label', 'Topics');
+  const topicsLabel = element('label', 'Post topics (comma separated)');
   topicsLabel.append(topics);
   const noteLabel = element('label', 'Note');
   noteLabel.append(note);
-  form.append(topicsLabel, noteLabel, element('button', 'Save changes'));
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  form.append(topicsLabel, noteLabel, element('button', 'Save changes'), feedback);
   form.addEventListener('submit', event => {
     event.preventDefault();
-    changeRecord(record.id, current => ({...current, topics: topicPaths(topicsFrom(topics.value)), note: note.value.trim()})).catch(report);
+    changeRecord(record.id, current => ({...current, topics: topicPaths(topicsFrom(topics.value)), note: note.value.trim()}))
+      .catch(error => { feedback.textContent = error.message; });
   });
   edit.append(form);
   const disposition = dispositionOf(record);
@@ -237,12 +241,17 @@ function renderRecord(record, excerpt = '') {
 
 function render() {
   $('#topic-title').textContent = view === 'inbox' ? 'Category' : 'Topic';
-  const options = categories;
+  const options = view === 'inbox' ? categories : postTopics;
   selectOptions($('#topic'), view === 'inbox' ? 'All categories' : 'All topics', [...new Set(options)].sort());
   if (view === 'inbox' && [...$('#topic').options].some(option => option.value === inboxCategory)) {
     $('#topic').value = inboxCategory;
   }
-  const [query, person, topic] = controls.map(control => control.value);
+  const topic = $('#topic').value;
+  const scoped = view === 'inbox' ? accountsForCategory(topic) : people;
+  const handles = view === 'inbox' ? scoped.map(account => account.handle)
+    : [...new Set([...people.map(account => account.handle), ...records.flatMap(record => [record.handle, ...record.posts.map(post => post.handle)])])].sort();
+  selectOptions($('#person'), 'All people', handles);
+  const [query, person] = controls.map(control => control.value);
   const from = $('#date-from').value;
   const through = $('#date-to').value;
   const hasDateRange = from || through;
@@ -250,10 +259,10 @@ function render() {
     const date = post.date?.slice(0, 10);
     return /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') && (!from || date >= from) && (!through || date <= through);
   });
-  const followed = new Set(accountsForCategory(topic).map(account => account.handle));
+  const followed = new Set(scoped.map(account => account.handle));
   const byTopic = view === 'topics';
   const hits = byTopic ? findTopicRecords(records.filter(record => matches(record, '', person, '')), query, $('#result-kind').value, topic) : [];
-  const excerpts = new Map(hits.map(hit => [hit.record.id, hit.excerpt]));
+  visibleExcerpts = new Map(hits.map(hit => [hit.record.id, hit.excerpt]));
   const showReviewed = $('#show-reviewed').checked;
   visible = byTopic ? hits.map(hit => hit.record) : records.filter(record => withinView(record, view)
     && (view !== 'bookmarks' || showReviewed || !['skipped', 'archived'].includes(dispositionOf(record)))
@@ -281,32 +290,35 @@ function render() {
   $('#fetch-options').hidden = view !== 'inbox';
   $('#open-bookmarks').hidden = view !== 'bookmarks';
   $('#show-reviewed-label').hidden = view !== 'bookmarks';
+  $('#series-from-view').hidden = !visible.length || !['topics', 'inbox', 'liked'].includes(view);
   $('#add-filtered').disabled = !visible.length;
   $('#export').hidden = view !== 'liked' || !visible.length;
   $('#more').hidden = limit >= visible.length;
   $('#refresh').textContent = refreshing ? 'Refreshing…' : view === 'bookmarks' ? 'Refresh bookmarks'
     : view === 'inbox' && topic ? `Refresh ${topic}` : 'Refresh inbox';
   $('#records').replaceChildren(...(visible.length
-    ? visible.slice(0, limit).map(record => renderRecord(record, excerpts.get(record.id)))
+    ? visible.slice(0, limit).map(record => renderRecord(record, visibleExcerpts.get(record.id)))
     : [element('p', byTopic ? 'No matches in Tweetverse. Try a broader topic or refresh your inbox to bring in recent posts.' : query || person || topic || hasDateRange ? 'No posts match these filters.' : view === 'inbox' && people.length ? 'Your accounts are ready. Refresh the inbox to load their posts.' : emptyMessages[view], 'empty')]));
 }
 
 function accountsForCategory(topic) {
-  const exact = topic.includes(' → ');
-  return people.filter(account => exact ? account.topics.includes(topic) : inTopic(account.topics, topic));
+  return people.filter(account => inTopic(account.topics, topic));
 }
 
 function resetCategoryForm() {
   editingCategory = '';
   $('#category-form').reset();
-  $('#category-submit').textContent = 'Add category';
+  $('#category-submit').textContent = $('#taxonomy').value === 'post' ? 'Add topic' : 'Add category';
   $('#category-cancel').hidden = true;
 }
 
 function renderCategories() {
   const form = $('#category-form');
-  selectOptions(form.elements.parent, 'No parent', categories.filter(category => !category.includes(' → ') && category !== editingCategory));
-  $('#category-list').replaceChildren(...categories.map(category => {
+  const kind = $('#taxonomy').value;
+  const labels = kind === 'post' ? postTopics : categories;
+  const noun = kind === 'post' ? 'topic' : 'category';
+  selectOptions(form.elements.parent, 'No parent', labels.filter(label => !editingCategory || !inTopic([label], editingCategory)));
+  $('#category-list').replaceChildren(...labels.map(category => {
     const item = element('li');
     item.append(element('span', category));
     const buttons = element('div', '', 'account-actions');
@@ -315,24 +327,24 @@ function renderCategories() {
       renderCategories();
       const parts = category.split(' → ');
       form.elements.name.value = parts.at(-1);
-      form.elements.parent.value = parts.length > 1 ? parts[0] : '';
-      $('#category-submit').textContent = 'Save category';
+      form.elements.parent.value = parts.slice(0, -1).join(' → ');
+      $('#category-submit').textContent = `Save ${noun}`;
       $('#category-cancel').hidden = false;
       form.elements.name.focus();
     }), action('Delete', async () => {
-      if (!window.confirm(`Delete “${category}” and its subcategories? Links to these categories will be removed. Accounts, posts and drafts will remain.`)) return;
+      if (!window.confirm(`Delete “${category}” and its descendants? Their assignments will be removed.`)) return;
       await navigator.locks.request('tweetverse-catalog', async () => {
-        await extensionApi().storage.local.set(categoryChange(await getAll(), category, ''));
+        await extensionApi().storage.local.set(categoryChange(await getAll(), category, '', kind));
       });
       resetCategoryForm();
-      $('#category-status').textContent = 'Category deleted.';
+      $('#category-status').textContent = `Deleted ${noun}.`;
     }));
     item.append(buttons);
     return item;
   }));
 }
 
-$('#category-cancel').addEventListener('click', () => {
+for (const [selector, event] of [['#category-cancel', 'click'], ['#taxonomy', 'change']]) $(selector).addEventListener(event, () => {
   resetCategoryForm();
   renderCategories();
 });
@@ -342,26 +354,32 @@ $('#category-form').addEventListener('submit', async event => {
   const name = form.elements.name.value.trim().toLowerCase();
   const parent = form.elements.parent.value;
   const original = editingCategory;
+  const kind = $('#taxonomy').value;
+  const tree = kind === 'post' ? 'post-topics' : 'categories';
   const status = $('#category-status');
   const button = $('#category-submit');
   const destination = parent ? `${parent} → ${name}` : name;
   button.disabled = true;
   try {
-    if (!name || /[,→>]/u.test(name)) throw new Error('Enter a name without commas or arrows.');
+    if (!name || /[,→>/]/u.test(name)) throw new Error('Enter a single name without commas or path separators.');
     await navigator.locks.request('tweetverse-catalog', async () => {
       const entries = await getAll();
-      const all = withParents([...(entries.categories ?? []), ...Object.entries(entries)
-        .filter(([key]) => key.startsWith('person:') || key.startsWith('post:')).flatMap(([, record]) => record.topics ?? [])]);
-      if (parent && (!all.includes(parent) || parent === original || all.some(label => original && label.startsWith(`${original} → `)))) {
-        throw new Error('Move this category’s children before placing it under a parent.');
+      const all = withParents([...(entries[tree] ?? []), ...Object.entries(entries)
+        .filter(([key]) => key.startsWith(kind + ':')).flatMap(([, record]) => record.topics ?? [])]);
+      if (parent && (!all.includes(parent) || (original && inTopic([parent], original)))) {
+        throw new Error('Choose a parent outside this branch.');
       }
-      if (destination !== original && all.includes(destination)) throw new Error('That category already exists.');
-      const changes = original ? categoryChange(entries, original, destination) : {categories: entries.categories ?? []};
-      changes.categories = [...new Set([...changes.categories, destination])];
+      if ([destination, ...all.filter(label => original && inTopic([label], original))
+        .map(label => destination + label.slice(original.length))].some(label => label.split(' → ').length > maxPathDepth)) {
+        throw new Error(`Use up to ${maxPathDepth} levels.`);
+      }
+      if (destination !== original && all.includes(destination)) throw new Error('That name already exists here.');
+      const changes = original ? categoryChange(entries, original, destination, kind) : {[tree]: entries[tree] ?? []};
+      changes[tree] = [...new Set([...changes[tree], destination])];
       await extensionApi().storage.local.set(changes);
     });
     resetCategoryForm();
-    status.textContent = original ? 'Category updated.' : 'Category added.';
+    status.textContent = original ? 'Changes saved.' : 'Added.';
   } catch (error) {
     status.textContent = error.message;
   } finally {
@@ -384,8 +402,8 @@ async function refresh() {
     inboxCategory = settings['ui:inbox-category'] ?? '';
     restoredPreferences = true;
   }
-  explicitCategories = entries.find(([key]) => key === 'categories')?.[1] ?? [];
-  categories = withParents([...explicitCategories, ...people.flatMap(account => account.topics), ...records.flatMap(record => record.topics)]);
+  categories = withParents([...(settings.categories ?? []), ...people.flatMap(account => account.topics)]);
+  postTopics = withParents([...(settings['post-topics'] ?? []), ...records.flatMap(record => record.topics)]);
   renderCategories();
   $('#people').replaceChildren(...people.map(person => {
     const row = element('div', '', 'person');
@@ -403,7 +421,6 @@ async function refresh() {
     return row;
   }));
   $('#account-categories').replaceChildren(...categories.map(category => new Option(category, category)));
-  selectOptions($('#person'), 'All people', [...new Set([...people.map(account => account.handle), ...records.flatMap(record => [record.handle, ...record.posts.map(post => post.handle)])])].sort());
   render();
 }
 
@@ -500,7 +517,7 @@ onSubmit('#manual', async data => {
   await navigator.locks.request('tweetverse-catalog', async () => {
     const key = `post:${root.id}`;
     const previous = (await extensionApi().storage.local.get(key))[key];
-    await put(key, {...mergeRecord(previous, root, [{...root, text: ''}], topicsFrom(data.get('topics')), data.get('note').trim()), archived: false, disposition: 'liked'});
+    await put(key, {...mergeRecord(previous, root, [{...root, text: ''}], topicPaths(topicsFrom(data.get('topics'))), data.get('note').trim()), archived: false, disposition: 'liked'});
   });
 });
 
@@ -523,12 +540,22 @@ $('#views').addEventListener('click', event => {
 });
 $('#show-reviewed').addEventListener('change', render);
 $('#result-kind').addEventListener('change', () => { limit = 30; render(); });
-$('#more').addEventListener('click', () => {
+function appendMore(focus = false) {
+  const list = $('#records');
+  const start = limit;
+  if (start >= visible.length) return;
   limit += 30;
-  const current = $('#records').children.length;
-  render();
-  $('#records').children[current]?.querySelector('a')?.focus();
-});
+  list.append(...visible.slice(start, limit).map(record => renderRecord(record, visibleExcerpts.get(record.id))));
+  $('#more').hidden = limit >= visible.length;
+  if (focus) list.children[start]?.querySelector('a')?.focus();
+}
+
+$('#more').addEventListener('click', () => appendMore(true));
+if ('IntersectionObserver' in window) {
+  new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) appendMore();
+  }, {rootMargin: '250px'}).observe($('#more'));
+}
 
 async function publicFeedReady() {
   if (!await requestPublicAccess()) throw new Error('Allow access to the local companion to refresh public posts.');
@@ -563,7 +590,7 @@ function refreshScope() {
 function showRefreshSource() {
   const {useBrowser} = refreshScope();
   $('#fetch-source-note').textContent = useBrowser
-    ? 'Filters the posts X displays by your selected range and limit. Older posts may be missing. Sign in only if X asks.'
+    ? 'Scrolls each X timeline to collect more posts within your range and limit. X may restrict older posts or ask you to sign in.'
     : 'Uses the optional companion and an X app token for deeper history. X API coverage and charges may apply.';
 }
 
@@ -818,7 +845,16 @@ window.addEventListener('beforeunload', event => {
   if (draftDirty) event.preventDefault();
 });
 
-$('#open-series').addEventListener('click', openSeries);
+$('#open-series').addEventListener('click', () => {
+  openSeries();
+  refreshDraftList().catch(error => { seriesStatus.textContent = error.message; });
+});
+$('#series-from-view').addEventListener('click', () => {
+  const label = $('#topic').value || $('#query').value.trim() || $('#person').value;
+  if (!seriesForm.elements.title.value && label) seriesForm.elements.title.value = label.replaceAll(' → ', ' / ');
+  addSeriesRecords([...visible].reverse());
+  openSeries();
+});
 $('#add-filtered').addEventListener('click', () => {
   addSeriesRecords(visible);
   if (seriesSelection.size === 100) seriesStatus.textContent = 'Up to 100 posts can be selected. Remove a post to make room.';

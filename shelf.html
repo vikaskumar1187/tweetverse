@@ -21,7 +21,8 @@
       <details id="public-setup" class="feed-setup"><summary>Advanced X API setup</summary><p>For historical ranges, higher limits, or account search, open a terminal in the extracted Tweetverse folder and run <code>node companion/server.mjs</code>. Leave it running. Live public posts require an X app bearer token in the companion’s environment.</p><button type="button" class="secondary" id="check-companion">Check connection</button><p id="companion-status" role="status"></p></details>
     </section>
     <section class="category-manager">
-      <h2>Categories</h2>
+      <h2>Organize</h2>
+      <label>Manage<select id="taxonomy"><option value="person">Account categories</option><option value="post">Post topics</option></select></label>
       <form id="category-form">
         <label>Name<input name="name" required maxlength="60" placeholder="Concurrency"></label>
         <label>Parent<select name="parent"></select></label>
@@ -60,7 +61,7 @@
     </fieldset>
     <details id="date-filters"><summary>Filter by date</summary><div class="date-range"><label>From<input id="date-from" type="date"></label><label>Through<input id="date-to" type="date"></label></div></details>
     <p id="topic-scope" class="muted" hidden>Search posts and threads already in Tweetverse. <a id="search-on-x" target="_blank" rel="noopener noreferrer" hidden>Search this topic on X ↗</a></p>
-    <div class="actions"><span id="count"></span><label id="show-reviewed-label" class="inline" hidden><input id="show-reviewed" type="checkbox"> Show skipped and archived</label><button id="export" type="button" class="secondary" hidden>Export JSON</button></div>
+    <div class="actions"><span id="count"></span><label id="show-reviewed-label" class="inline" hidden><input id="show-reviewed" type="checkbox"> Show skipped and archived</label><button id="series-from-view" type="button" class="secondary" hidden>Build reading series</button><button id="export" type="button" class="secondary" hidden>Export JSON</button></div>
     <p id="last-refresh" class="muted" hidden></p>
     <p id="status" role="status" aria-live="polite"></p>
     <ul id="refresh-errors" hidden></ul>
@@ -74,7 +75,8 @@
 </dialog>
 <dialog id="series" aria-labelledby="series-title">
   <form method="dialog" class="reader-close"><button id="series-close" class="secondary">Close</button></form>
-  <h2 id="series-title">Series studio</h2>
+  <h2 id="series-title">Reading series</h2>
+  <p class="muted">Collect posts on a subject, arrange them by day, and export a blog draft with the original sources.</p>
   <form id="series-form">
     <label>Title<input name="title" required maxlength="140" placeholder="30 days of Go concurrency"></label>
     <label>Planned days (optional)<input name="days" type="number" min="1" max="365"></label>
