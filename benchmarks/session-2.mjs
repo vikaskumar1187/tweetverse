@@ -9,10 +9,15 @@ const available = {
   ollama: {target: {provider: 'ollama', model: process.env.OLLAMA_MODEL ?? 'qwen2.5:3b'}}
 };
 const selection = (process.env.BENCHMARK_PROVIDERS ?? 'gemini,ollama').split(',');
-if (selection.length !== 2 || new Set(selection).size !== 2 || selection.some(provider => !available[provider])) {
-  throw new Error('Choose two distinct providers: openai, gemini, ollama.');
+if (selection.length !== 2 || selection.some(provider => !available[provider])) {
+  throw new Error('Choose two provider entries: openai, gemini, ollama; openai,openai is supported.');
 }
-const targets = selection.map(provider => available[provider]);
+const targets = selection.map(provider => structuredClone(available[provider]));
+if(selection[0]===selection[1]){
+  if(selection[0]!=='openai')throw Error('Choose two distinct providers or two OpenAI models.');
+  targets[1].target.model=process.env.OPENAI_MODEL_2??'gpt-5.4-nano';
+  if(targets[0].target.model===targets[1].target.model)throw Error('Choose distinct OpenAI model IDs.');
+}
 for (const config of targets) {
   if (config.target.provider !== 'ollama' && !config.key) throw new Error('Configure the selected provider API key privately.');
 }
