@@ -43,7 +43,7 @@ test('AI settings and runtime model switching preserve shared chat and independe
       const input=JSON.parse(request.messages[0].content.split('\nInput: ')[1]);
       modelCalls.push({model:request.model,stage,input});
       const topicSuggestions=[{kind:'review',topicId:'',name:'',parentId:''}];
-      value=stage==='analysis'?{summary:request.model+' insight',keyPoints:['Point'],practicalRelevance:'Relevant',topicSuggestions}:{answer:request.model+' answer',topicSuggestions};
+      value=stage==='analysis'?{summary:request.model+' insight',keyPoints:['Point'],practicalRelevance:'Relevant',topicSuggestions}:stage==='topic_resolution'?{decision:'review',topicId:'',name:'',parentId:'',reason:'Needs review'}:stage==='topic'?{topicSuggestions}:{answer:request.model+' answer',topicSuggestions};
     }
     return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(value)}}]})+'\n\ndata: '+JSON.stringify({choices:[],usage:{prompt_tokens:10,completion_tokens:5}})+'\n\ndata: [DONE]\n\n');
   });
@@ -89,4 +89,18 @@ test('AI settings and runtime model switching preserve shared chat and independe
   assert.equal(config['ai:workspace:tweet'].conversation.history.length,2);
   assert.equal(config['ai:workspace:tweet'].runs[0].trace[0].usageSummary.input,10);
   assert.ok(config['ai:workspace:tweet'].runs[0].trace[0].prompt.includes('A sample tweet'));
+  analyzer.close();
+  await workspace.benchmark();
+  const benchmark=find(body,node=>node.tagName==='dialog'&&node.open);
+  const modelSelectors=children(benchmark).filter(node=>node.tagName==='select'&&node.children.some(option=>option.value?.includes('gpt-5.4-nano')));
+  assert.equal(modelSelectors.length,2);
+  modelSelectors[1].value=modelSelectors[1].children.find(option=>option.value.includes('gpt-5.4-nano')).value;
+  find(benchmark,node=>node.textContent==='Run six tasks on both models').click();
+  await wait(()=>config['ai:benchmark-results']?.length===2&&config['ai:benchmark-results'].every(run=>run.cases.length===6));
+  const benchmarkRuns=config['ai:benchmark-results'];
+  assert.deepEqual(new Set(benchmarkRuns.map(run=>run.target.model)),new Set(['gpt-6-luna','gpt-5.4-nano']));
+  assert.deepEqual(benchmarkRuns[0].cases.map(item=>item.fixture),benchmarkRuns[1].cases.map(item=>item.fixture));
+  assert.ok(benchmarkRuns.every(run=>run.cases.every(item=>!item.error&&item.calls.every(call=>call.valid))));
+  assert.ok(benchmarkRuns.every(run=>run.cases.every(item=>item.actual==='review')));
+
 });

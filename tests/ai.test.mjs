@@ -425,3 +425,10 @@ test('evidence preserves exact prompts, raw invalid replies, retry errors, timin
   assert.equal(evidence.attempts[1].raw,'{"answer":"valid"}');
   assert.deepEqual(validationCounts([{calls:evidence.attempts}]),{stages:1,firstValid:0,finalValid:1,attempts:2,validAttempts:1});
 });
+
+
+test('malformed provider stream frames fail without echoing upstream content', async () => {
+  const {streamEvents}=await import('../ai-stream.mjs');
+  const frames=streamEvents(response('data: invalid-secret-text\n\n').body,false);
+  await assert.rejects(()=>frames.next(),error=>error.message==='The provider returned an invalid streaming frame.');
+});
