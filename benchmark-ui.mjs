@@ -1,6 +1,6 @@
 import {createRunTrace,validationCounts,downloadEvidence} from './ai-run-trace.mjs';
 import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
-import {cases, paths} from './benchmark-fixtures.mjs';
+import {cases, paths} from './benchmarks/session-2/fixtures.mjs';
 import {analyzeTweet} from './ai-analysis.mjs';
 import {summarizeUsage} from './ai-usage.mjs';
 import {targetOrigin} from './ai-config.mjs';
@@ -153,7 +153,7 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
               item.analysis = outcome.analysis;
               item.error = outcome.resolutionError;
               const resolution = outcome.resolution;
-              item.actual = resolution.decision === 'create' ? [resolution.parentId,resolution.name.toLowerCase()].filter(Boolean).join(' → ') : resolution.topicId ?? resolution.decision;
+              item.actual = resolution.decision === 'create' ? [resolution.parentId,resolution.name.toLowerCase()].filter(Boolean).join(' → ') : resolution.topicId || resolution.decision;
               if (item.error) item.grade = false;
             } catch(error) { item.error = error.message; item.grade = false; }
             const measurement=trace.finish();

@@ -1,4 +1,4 @@
-# Tweetverse 1.21.0
+# Tweetverse 1.22.0
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -13,9 +13,9 @@ Measured on 19 December 2026 (IST) using six identical synthetic tweet-analysis 
 
 Task success is evaluated against the predefined expected topic and response quality. Latencies are medians and costs are usage-based estimates. No validation retry was needed in this live run.
 
-- [Full benchmark report and task-level evaluation](benchmarks/session-2-results.md)
-- [Original JSON evidence — exact inputs, outputs, timings and usage](benchmarks/session-2-evidence.json)
-- [Reproduce the benchmark and choose models/providers](benchmarks/README.md)
+- [Full benchmark report and task-level evaluation](benchmarks/session-2/session-2-results.md)
+- [Original JSON evidence — exact inputs, outputs, timings and usage](benchmarks/session-2/session-2-evidence.json)
+- [Reproduce the benchmark and choose models/providers](benchmarks/session-2/README.md)
 - [Session 2 YouTube demonstration](https://youtu.be/5M88pOBtVx8)
 
 ## Install
@@ -119,7 +119,7 @@ Live refresh depends on what X displays in your browser. The companion is used f
 3. Click **Analyze tweet** on a card with saved text. Choose the default or a one-run override under **More models…**, set **Auto-tag**, then click **Analyze**. The selected provider receives the displayed text and relevant topic paths. Grant access to that provider when the browser prompts. For an Ollama origin rejection, configure Ollama to allow the installed extension’s origin in `OLLAMA_ORIGINS` and restart it.
 4. Watch the live response. Tweetverse validates the finished JSON and retries once on validation failure. A new or ambiguous suggestion can trigger a streamed follow-up to compare similar topics. Existing matches can be applied automatically with **Undo tag**. New topics require confirmation.
 
-See [the Session 2 benchmark](benchmarks/README.md) for reproducible inputs, scoring, and demo steps.
+See [the Session 2 benchmark](benchmarks/session-2/README.md) for reproducible inputs, scoring, and demo steps.
 
 
 ## Session 2 — Tweet workspace (1.9.0)
@@ -134,7 +134,7 @@ Set the default automatic or manual classification mode in AI Providers. Select 
 
 Analysis and conversation history are stored locally per tweet. Requests use a bounded topic shortlist, the last six conversation turns, and up to six explicitly selected related tweets. This release supports a 64-level topic-tree limit.
 
-The live two-model assignment benchmark requires credentials for your chosen cloud providers; Ollama requires a running local model only when selected. See benchmarks/README.md. The automated tests exercise streaming, validation, retry, topic resolution and chat context with deterministic fixtures.
+The live two-model assignment benchmark requires credentials for your chosen cloud providers; Ollama requires a running local model only when selected. See benchmarks/session-2/README.md. The automated tests exercise streaming, validation, retry, topic resolution and chat context with deterministic fixtures.
 
 
 ## 1.10.0 — Reading and organization
@@ -159,7 +159,7 @@ Open **Compare models** in the main header, choose two configured targets, and r
 
 Choose a provider, credential source, and a recommended model. The display name is populated automatically and can be edited. Load available models queries the selected provider account (or installed Ollama models). Test connection exercises a small streamed structured response and reports validation or transport failures. Existing saved keys can be reused when adding a second model from the same provider. JSON imports support either model targets or the standard provider environment-variable key names; dotenv imports let you select a preset before applying.
 
-To verify live OpenAI integration on the machine where OPENAI_API_KEY is available, run `node benchmarks/verify-live.mjs` from the extracted extension directory. It fetches available models and exercises Analyze, Chat and Suggest Topic with streaming and schema validation. It prints model IDs and diagnostics without printing credentials. Restart the companion after updating the extension for environment-based discovery.
+To verify live OpenAI integration on the machine where OPENAI_API_KEY is available, run `node benchmarks/session-2/verify-live.mjs` from the extracted extension directory. It fetches available models and exercises Analyze, Chat and Suggest Topic with streaming and schema validation. It prints model IDs and diagnostics without printing credentials. Restart the companion after updating the extension for environment-based discovery.
 
 ## 1.14.0 — Live model catalogue and sorting
 
@@ -172,7 +172,7 @@ Sort by estimated cost (1,000 input and 300 output tokens), input price, output 
 
 Manual and imported credentials connect straight to the selected provider. The optional companion is used only for environment-backed targets. Open AI Providers, select Direct API key, enter or replace the key, choose a model and click **Test & save**. The exact credential is validated using a minimal streamed JSON response and saved only after success. Test only is available for diagnostics without changing the stored configuration. Authentication errors identify the failing endpoint and never reproduce the upstream error message or key. OpenAI 401 errors offer a shortcut to its credential editor.
 
-The complete direct path is exercised in deterministic automated tests. Run `node benchmarks/verify-live.mjs` from the extracted source directory to verify discovery and all three workflows using a locally configured OpenAI key. No companion is required for that diagnostic.
+The complete direct path is exercised in deterministic automated tests. Run `node benchmarks/session-2/verify-live.mjs` from the extracted source directory to verify discovery and all three workflows using a locally configured OpenAI key. No companion is required for that diagnostic.
 
 
 ## 1.16.0 — Persistent model catalogue
