@@ -23,7 +23,7 @@ export function benchmarkSummary(run) {
     counts.finalValid + '/' + counts.stages,
     median(run.cases.map(item => item.firstMs)) ?? '—',
     median(run.cases.map(item => item.totalMs)) ?? '—',
-    cost === null ? 'Unavailable' : '$' + cost.toFixed(6)];
+    !Number.isFinite(cost) ? 'Unavailable' : '$' + cost.toFixed(6)];
 }
 
 export function createBenchmark({dialog, body, load, api, button, field, status}) {
@@ -32,7 +32,7 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
   let active;
   dialog.addEventListener('close', () => active?.abort());
   return async function open() {
-    if (dialog.open) return;
+    if (dialog.open || active) return;
     const {config, keys} = await load();
     const usable = await runtimeModels(storage, config, keys);
     const selectors = [el('select'), el('select')];

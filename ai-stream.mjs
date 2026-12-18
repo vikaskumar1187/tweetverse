@@ -50,7 +50,11 @@ export async function* streamEvents(body, ndjson) {
       for (const line of lines) {
         const payload = consume(line);
         if (payload === '[DONE]') return;
-        if (payload !== undefined) yield JSON.parse(payload);
+        if (payload !== undefined) {
+          let frame;
+          try { frame=JSON.parse(payload); } catch { throw Error('The provider returned an invalid streaming frame.'); }
+          yield frame;
+        }
       }
       if (pending.length > 1_000_000 || event.join('').length > 1_000_000) throw new Error('Provider stream frame is too large.');
       if (done) return;

@@ -1,4 +1,4 @@
-# Tweetverse 1.22.0
+# Tweetverse 1.22.1
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -205,3 +205,7 @@ Analyze, Chat, Suggest topic and Compare models can select any model from the ca
 A tweet has one active conversation across configured models. Switching models in Chat preserves its analysis and conversation, with model provenance for each answer. Only the six most recent turns are sent as context. Analyze always requests a new independent analysis. Start fresh chat retains measurements, Chat from selected analysis starts a new conversation using that analysis, and Clear this tweet’s AI history deletes the tweet's local AI evidence and conversations.
 
 Compare models runs the same six baseline fixtures on two model IDs, regardless of provider. Each comparison retains a timestamp and ID, fixed topic paths, exact prompt and schema for each attempt, streamed raw output, validated result, retry reason, first-output and total latency, usage and estimated API cost. Review task accuracy, then export the Markdown results table and JSON evidence. The first-pass and final valid JSON rates count distinct request stages, including additional topic resolution, and the final rate includes the one validation retry. Missing costs or usage remain unavailable. Benchmarks are measured by actual requests, and the preview uses simulated responses. 
+
+### 1.22.1 — Benchmark reliability
+
+The CLI validates the configuration and reserves a new output directory before any model request. Transport and validation failures produce a nonzero exit status with saved evidence. The regression suite exercises same-provider and mixed-provider CLI runs, all four provider adapters, all three modes, separate keys, output collisions, authentication failures and the browser benchmark workflow with simulated responses.

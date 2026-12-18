@@ -33,9 +33,9 @@ export async function runtimeModels(storage, config, keys) {
   return options;
 }
 
-export function runtimeModelLabel({target}, defaultId, defaultModel) {
+export function runtimeModelLabel({target,source}, defaultId, defaultModel) {
   const prefix = target.id === defaultId && target.model === defaultModel ? 'Default · ' : '';
-  return prefix + providers[target.provider].label + ' · ' + target.model;
+  return prefix + providers[target.provider].label + ' · ' + target.model + (source?.displayName ? ' · ' + source.displayName : '');
 }
 
 export function verifyRuntimeModel(option, config, keys) {
