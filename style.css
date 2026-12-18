@@ -326,3 +326,9 @@ dialog::backdrop { background: #172b2690; }
 .ai-run-history > summary { font-weight:700; }
 .ai-run-history details { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
 .ai-run-history details p { margin:7px 0; white-space:pre-wrap; }
+.ai-actions > label:has(.ai-runtime-model) { flex: 1 1 280px; min-width: 0; }
+.ai-runtime-model { width: 100%; max-width: 100%; }
+.ai-evidence-table { max-width: 100%; overflow-x: auto; }
+.ai-chat-actions { padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; }
+.ai-chat-actions summary { cursor: pointer; }
+.ai-chat-actions button { display: block; margin-top: 8px; }

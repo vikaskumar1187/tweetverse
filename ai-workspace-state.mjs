@@ -14,5 +14,22 @@ export function modelSession(workspace,target){
 
 export function recordRun(workspace,target,run){
   workspace.runs.unshift({...run,target:{id:target.id,provider:target.provider,model:target.model,displayName:target.displayName},at:new Date().toISOString()});
-  workspace.runs=workspace.runs.slice(0,100);
+}
+
+// One active conversation per tweet. Analyses remain independent per model.
+export function conversationFor(workspace, target) {
+  if (!workspace.conversation) {
+    const session=modelSession(workspace,target);
+    workspace.conversation={
+      analysis: session.analysis,
+      history: (session.history ?? []).map(turn=>({...turn,model:target.model,provider:target.provider})),
+      outcome: session.outcome
+    };
+  }
+  return workspace.conversation;
+}
+
+export function startConversation(workspace, analysis) {
+  workspace.conversation={analysis,history:[]};
+  return workspace.conversation;
 }

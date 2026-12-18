@@ -1,8 +1,9 @@
-import {credentialFor} from './ai-credentials.mjs';
+import {createRunTrace,validationCounts,downloadEvidence} from './ai-run-trace.mjs';
+import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
 import {cases, paths} from './benchmark-fixtures.mjs';
 import {analyzeTweet} from './ai-analysis.mjs';
 import {summarizeUsage} from './ai-usage.mjs';
-import {targetOrigin, providers} from './ai-config.mjs';
+import {targetOrigin} from './ai-config.mjs';
 import {element as el} from './catalog.mjs';
 
 const median = values => {
@@ -12,14 +13,14 @@ const median = values => {
 
 export function benchmarkSummary(run) {
   const calls = run.cases.flatMap(item => item.calls);
-  const first = calls.filter(call => call.attempt === 1);
+  const counts = validationCounts(run.cases);
   const successes = run.cases.filter(item => item.grade === true).length;
   const graded = run.cases.filter(item => typeof item.grade === 'boolean').length;
-  const cost = summarizeUsage(run.target, calls.map(call => call.usage)).cost;
+  const cost = run.usage ? run.usage.cost : summarizeUsage(run.target, calls.map(call => call.usage)).cost;
   return [run.target.provider + ' / ' + run.target.model + (run.mode&&run.mode!=='analysis'?' · '+run.mode:''),
-    graded === run.cases.length ? successes + '/' + cases.length : 'Review ' + graded + '/' + cases.length,
-    first.filter(call => call.valid).length + '/' + first.length,
-    calls.filter(call => call.valid).length + '/' + first.length,
+    graded === cases.length ? successes + '/' + cases.length : 'Review ' + graded + '/' + cases.length,
+    counts.firstValid + '/' + counts.stages,
+    counts.finalValid + '/' + counts.stages,
     median(run.cases.map(item => item.firstMs)) ?? '—',
     median(run.cases.map(item => item.totalMs)) ?? '—',
     cost === null ? 'Unavailable' : '$' + cost.toFixed(6)];
@@ -33,11 +34,10 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
   return async function open() {
     if (dialog.open) return;
     const {config, keys} = await load();
-    const usable = config.targets.filter(target => target.provider === 'ollama' ||
-      credentialFor(target,keys));
+    const usable = await runtimeModels(storage, config, keys);
     const selectors = [el('select'), el('select')];
-    for (const select of selectors) select.append(...usable.map(target =>
-      new Option(target.displayName + ' · ' + providers[target.provider].label + ' · ' + target.model, target.id)));
+    for (const select of selectors) select.append(...usable.map(option =>
+      new Option(runtimeModelLabel(option, config.defaultId, config.targets.find(target => target.id === config.defaultId)?.model), runtimeModelId(option.target))));
     if (usable.length > 1) selectors[1].selectedIndex = 1;
     const taskMode=el('select');
     taskMode.append(new Option('Analyze · assignment baseline','analysis'),new Option('Chat · same question','chat'),new Option('Suggest topic','topic'));
@@ -52,7 +52,11 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
       pendingSave = pendingSave.catch(() => {}).then(() => storage.set({[key]: snapshot}));
       return pendingSave;
     }
-    const columns = ['Model','Task success','First valid JSON','Final valid JSON','First output (ms)','Total (ms)','Estimated cost'];
+    const columns = ['Comparison','Model','Task success','First valid JSON','Final valid JSON','Median first output (ms)','Median total (ms)','Estimated cost','Input tokens','Output tokens','Attempts'];
+    function rowValues(run) {
+      const usage=run.usage??summarizeUsage(run.target,run.cases.flatMap(item=>item.calls).map(call=>call.usage));
+      return [run.startedAt??'Previous run',...benchmarkSummary(run),usage.complete?usage.input:'Incomplete',usage.complete?usage.output:'Incomplete',validationCounts(run.cases).attempts];
+    }
     function render() {
       const table = el('table', '', 'benchmark-table');
       const header = el('tr');
@@ -62,23 +66,36 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
       const rows = el('tbody');
       for (const run of runs) {
         const row = el('tr');
-        row.append(...benchmarkSummary(run).map(value => el('td', String(value))));
+        row.append(...rowValues(run).map(value => el('td', String(value))));
         rows.append(row);
       }
       table.append(head, rows);
       result.replaceChildren(table);
       for (const run of runs) {
         const details = el('details');
-        details.append(el('summary', run.target.model + ' · review task accuracy'));
+        details.append(el('summary', run.target.model + ' · '+(run.startedAt??'Previous run')+' · review task accuracy'));
         for (const item of run.cases) {
           const card = el('section', '', 'benchmark-case');
           card.append(el('strong', item.fixture.id), el('p', item.fixture.tweet),
             el('p', 'Expected topic · ' + item.fixture.expected), el('p', 'Actual topic · ' + (item.actual ?? 'Unavailable')),
             el('p', item.analysis?.summary ?? item.analysis?.answer ?? (item.analysis?.topicSuggestions?'Topic suggestions validated':item.error??'No result')));
           for (const point of item.analysis?.keyPoints ?? []) card.append(el('p', '• ' + point));
+          const evidence=el('details');
+          evidence.append(el('summary','Evidence · '+Math.round(item.totalMs)+' ms total · '+(item.firstMs==null?'No output':Math.round(item.firstMs)+' ms first output')+' · '+item.calls.length+' attempts'),
+            el('h4','Validated result'),el('pre',JSON.stringify(item.outcome??item.analysis??null,null,2),'ai-stream'));
+          for(const call of item.calls){
+            const attempt=el('details');
+            attempt.append(el('summary',call.stage+' · attempt '+call.attempt+' · '+(call.status??(call.valid?'valid':'invalid'))),
+              el('h4','Exact prompt'),el('pre',call.prompt??'Unavailable for previous runs','ai-stream'),
+              el('h4','Raw response'),el('pre',call.raw??'Unavailable for previous runs','ai-stream'),
+              el('p',call.error??''),el('pre',JSON.stringify({firstMs:call.firstMs,totalMs:call.totalMs,usage:call.usageSummary??call.usage},null,2),'ai-stream'));
+            evidence.append(attempt);
+          }
+          card.append(evidence);
           const choice = el('select');
           choice.append(new Option('Awaiting review',''),new Option('Pass','pass'),new Option('Fail','fail'));
           choice.value = item.grade === true ? 'pass' : item.grade === false ? 'fail' : '';
+          choice.disabled=Boolean(item.error);
           choice.addEventListener('change', async () => {
             item.grade = choice.value === '' ? null : choice.value === 'pass';
             try { await persist(); render(); } catch { feedback.textContent = 'Could not save review.'; }
@@ -93,7 +110,8 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
     cancel.hidden = true;
     const runButton = button('Run six tasks on both models', async () => {
       if (selectors[0].value === selectors[1].value) { feedback.textContent = 'Choose two distinct model configurations.'; return; }
-      const chosen = selectors.map(select => usable.find(target => target.id === select.value));
+      const selected = selectors.map(select => usable.find(option => runtimeModelId(option.target) === select.value));
+      const chosen = selected.map(option => option?.target);
       if (chosen.some(target => !target)) return;
       if(chosen[0].provider===chosen[1].provider&&chosen[0].model===chosen[1].model){feedback.textContent='Choose two different model IDs.';return;}
       const mode=taskMode.value;
@@ -111,38 +129,40 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
         if (!await api.permissions.request({origins})) throw Error('Allow model access before testing.');
         const fresh = await load();
         if (fresh.config.enabled === false) throw Error('Enable AI features first.');
-        for (const target of chosen) {
-          if (!fresh.config.targets.some(item => JSON.stringify(item) === JSON.stringify(target))) throw Error('Model configuration changed. Reopen benchmark.');
-        }
-        runs = [];
-        for (const target of chosen) {
-          const record = {target: {provider: target.provider, model: target.model}, mode, cases: []};
-          runs.push(record);
-          const credential = credentialFor(target,fresh.keys);
+        const credentials = selected.map(option => verifyRuntimeModel(option, fresh.config, fresh.keys));
+        const comparisonId=crypto.randomUUID();
+        const startedAt=new Date().toISOString();
+        const comparisonQuestion='Explain the key technical concept and one practical application.';
+        for (const [index, target] of chosen.entries()) {
+          const record = {comparisonId,startedAt,target: {provider: target.provider, model: target.model}, mode, cases: [], plannedCases:cases.length, paths:[...paths], question:mode==='chat'?comparisonQuestion:undefined};
+          runs.unshift(record);
+          const credential = credentials[index];
           for (const fixture of cases) {
             controller.signal.throwIfAborted();
             feedback.textContent = target.model + ' · ' + fixture.id;
             const item = {fixture, calls: [], grade: null};
-            const started = performance.now();
-            const calls = new Map();
+            const trace=createRunTrace(target);
             try {
-              const outcome = await analyzeTweet({target, key: credential, tweet: fixture.tweet, paths, mode, question:'Explain the key technical concept and one practical application.',
+              const outcome = await analyzeTweet({target, key: credential, tweet: fixture.tweet, paths, mode, question:comparisonQuestion,
                 signal: controller.signal, onEvent(event) {
-                  const id = event.stage + ':' + event.attempt;
-                  if (event.type === 'start') { calls.set(id,{attempt:event.attempt, stage:event.stage}); preview.textContent = ''; }
-                  if (event.type === 'text') { item.firstMs ??= performance.now()-started; preview.hidden = false; preview.textContent += event.delta; }
-                  if (event.type === 'valid' || event.type === 'invalid') calls.get(id).valid = event.type === 'valid';
-                  if (event.type === 'usage') calls.get(id).usage = event.usage;
+                  trace.event(event);
+                  if (event.type === 'start') preview.textContent = '';
+                  if (event.type === 'text') { preview.hidden = false; preview.textContent += event.delta; }
                 }});
+              item.outcome=outcome;
               item.analysis = outcome.analysis;
               item.error = outcome.resolutionError;
               const resolution = outcome.resolution;
               item.actual = resolution.decision === 'create' ? [resolution.parentId,resolution.name.toLowerCase()].filter(Boolean).join(' → ') : resolution.topicId ?? resolution.decision;
               if (item.error) item.grade = false;
-            } catch { item.error = 'Provider or validation failure.'; item.grade = false; }
-            item.totalMs = performance.now()-started;
-            item.calls = [...calls.values()];
+            } catch(error) { item.error = error.message; item.grade = false; }
+            const measurement=trace.finish();
+            item.totalMs=measurement.totalMs;
+            item.firstMs=measurement.firstMs;
+            item.calls=measurement.attempts;
+            item.usage=measurement.usage;
             record.cases.push(item);
+            record.usage=summarizeUsage(record.target,record.cases.flatMap(item=>item.calls.map(call=>call.usage)));
             await persist();
             render();
           }
@@ -153,17 +173,16 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
     }, true);
     runButton.disabled = usable.length < 2;
     const download = button('Export Markdown table', () => {
-      const lines = [columns, columns.map(() => '---'), ...runs.map(benchmarkSummary)]
+      const lines = [columns, columns.map(() => '---'), ...runs.map(rowValues)]
         .map(row => '| ' + row.map(value => String(value).replace(/\|/g,'\\|')).join(' | ') + ' |');
-      const blob = new Blob(['# Session 2 model benchmark\n\n',lines.join('\n'),'\n'],{type:'text/markdown'});
-      const url = URL.createObjectURL(blob);
-      const anchor = el('a');
-      anchor.href = url; anchor.download = 'session-2-results.md'; anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url),1000);
+      const fixtures=cases.map(item=>'- **'+item.id+'** — '+item.tweet+' (Expected topic: '+item.expected+')').join('\n');
+      downloadEvidence('session-2-results.md','# Session 2 model benchmark\n\n'+lines.join('\n')+'\n\n## Fixed baseline inputs\n\n'+fixtures+
+        '\n\nSuccess is manually reviewed across six identical tasks. First and final JSON validity are per request stage against its schema; final includes one validation retry. Latencies are medians across completed cases. Costs are estimated from reported usage, including retries and topic resolution. Incomplete runs and unknown costs remain visible. See session-2-evidence.json for exact prompts, raw responses, validated outcomes, timings and usage.\n','text/markdown');
     });
-    body.replaceChildren(el('p','Six fixed tasks per model. Requests use configured provider credentials and may incur charges. Results include retries and topic comparisons.'),
-      field('First model',selectors[0]),field('Second model',selectors[1]),field('Task',taskMode),runButton,cancel,feedback,preview,result,download);
-    if (usable.length < 2) feedback.textContent = 'Configure two usable models in AI Providers first.';
+    const exportJson=button('Export detailed evidence (JSON)',()=>downloadEvidence('session-2-evidence.json',{version:1,fixtures:cases,topicPaths:paths,comparisons:runs}));
+    body.replaceChildren(el('p','Six identical tasks per model. Review whether each response is accurate and follows the expected topic decision. Failed requests remain failures. Measurements include validation retries and topic comparisons.'),
+      field('First model',selectors[0]),field('Second model',selectors[1]),field('Task',taskMode),runButton,cancel,feedback,preview,result,download,exportJson);
+    if (usable.length < 2) feedback.textContent = 'Load a provider model catalogue or configure two usable models in AI Providers first.';
     render();
     dialog.showModal();
   };
