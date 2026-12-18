@@ -1,5 +1,6 @@
 import {analyzeTweet} from '../ai-analysis.mjs';
 import {summarizeUsage} from '../ai-usage.mjs';
+import {createRunTrace,validationCounts} from '../ai-run-trace.mjs';
 
 import {paths, cases} from '../benchmark-fixtures.mjs';
 
@@ -33,40 +34,33 @@ const median = values => {
 for (const config of targets) {
   const runs = [];
   for (const fixture of cases) {
-    const calls = new Map();
-    const start = performance.now();
-    let firstOutput;
+    const trace=createRunTrace(config.target);
     let result;
     let error;
     try {
       result = await analyzeTweet({...config, tweet: fixture.tweet, paths, onEvent(event) {
-        const id = event.stage + ':' + event.attempt;
-        if (event.type === 'start') calls.set(id, {stage: event.stage, attempt: event.attempt});
-        if (event.type === 'text') firstOutput ??= performance.now() - start;
-        if (event.type === 'valid' || event.type === 'invalid') calls.get(id).valid = event.type === 'valid';
-        if (event.type === 'usage') calls.get(id).usage = event.usage;
+        trace.event(event);
       }});
     } catch (failure) { error = failure.message; }
     const resolution = result?.resolution;
     const actual = resolution?.decision === 'create' ? [resolution.parentId, resolution.name.toLowerCase()].filter(Boolean).join(' → ') :
       resolution?.topicId ?? resolution?.decision;
+    const measurement=trace.finish();
     runs.push({fixture, actual, matchesExpectedTopic: actual === fixture.expected && !result?.resolutionError,
-      firstOutputMs: firstOutput, totalMs: performance.now() - start, calls: [...calls.values()],
-      analysis: result?.analysis, error: error ?? result?.resolutionError});
+      firstOutputMs:measurement.firstMs,totalMs:measurement.totalMs,calls:measurement.attempts,usage:measurement.usage,
+      outcome:result,analysis: result?.analysis, error: error ?? result?.resolutionError});
   }
 
   const calls = runs.flatMap(run => run.calls);
-  const first = calls.filter(call => call.attempt === 1);
-  const firstValid = first.filter(call => call.valid).length;
-  const finalValid = calls.filter(call => call.valid).length;
+  const counts=validationCounts(runs);
   const knownCost = config.target.provider === 'openai' ? summarizeUsage(config.target, calls.map(call => call.usage)).cost : config.target.provider === 'ollama' ? 0 :
     geminiRate !== undefined && outputRate !== undefined && calls.length && calls.every(call =>
       Number.isFinite(call.usage?.promptTokenCount) && Number.isFinite(call.usage?.totalTokenCount))
       ? calls.reduce((sum, {usage}) => sum + (usage.promptTokenCount * Number(geminiRate)
         + (usage.totalTokenCount - usage.promptTokenCount) * Number(outputRate)) / 1_000_000, 0) : null;
-  console.log(JSON.stringify({provider: config.target.provider, model: config.target.model, runs,
+  console.log(JSON.stringify({provider: config.target.provider, model: config.target.model, paths, runs,
     topicMatches: runs.filter(run => run.matchesExpectedTopic).length + '/' + cases.length,
-    firstValid: firstValid + '/' + first.length, finalValid: finalValid + '/' + first.length,
+    firstValid: counts.firstValid + '/' + counts.stages, finalValid: counts.finalValid + '/' + counts.stages, attempts:counts.attempts,
     medianFirstOutputMs: median(runs.map(run => run.firstOutputMs)),
     medianTotalMs: median(runs.map(run => run.totalMs)), apiCostUsd: knownCost}));
 }
