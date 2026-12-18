@@ -1,5 +1,16 @@
 # Session 2 benchmark
 
+## Published assignment results
+
+Measured on 19 December 2026 (IST), using six identical tweet-analysis fixtures and the same starting topic catalogue.
+
+| Model | Task success | First-pass valid JSON | Final valid JSON | Median first output | Median latency | Estimated total cost (USD) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| gpt-6-luna | 4/6 (66.7%) | 7/7 (100%) | 7/7 (100%) | 1,067 ms | 1,867 ms | $0.0006871 |
+| gpt-6.3-astra | 5/6 (83.3%) | 8/8 (100%) | 8/8 (100%) | 1,654 ms | 3,988 ms | $0.062760 |
+
+The live run required no validation retries. Task success includes the accuracy of the analysis and expected topic decision. Full task-level evaluation and original evidence are available below.
+
 [Published results](session-2-results.md) · [Original measured evidence](session-2-evidence.json)
 
 The browser extension and CLI use the same six fixed synthetic tweets and topic catalogue in `benchmark-fixtures.mjs`, the same analysis pipeline, schemas, streaming and single validation retry. No X account is needed. The runner requires Node.js 22 or newer, provider access and compatible model IDs.
