@@ -36,9 +36,9 @@ read -rs GEMINI_API_KEY; export GEMINI_API_KEY
 read -rs OPENROUTER_API_KEY; export OPENROUTER_API_KEY
 ```
 
-Execute individual lines as needed. If the variables are already configured in your shell, skip the corresponding line. These commands do not print the key.
+Execute individual lines as needed; each command waits for invisible input. Enter your key and press Return. If the variables are already configured in your shell, skip the corresponding line. These commands do not print the key.
 
-On Windows PowerShell, use the equivalent session environment variables, for example `$env:OPENAI_API_KEY = Read-Host "OpenAI key" -MaskInput`.
+On Windows PowerShell 7.2 or later, use the equivalent session environment variables, for example `$env:OPENAI_API_KEY = Read-Host "OpenAI key" -MaskInput`.
 
 Ollama requires no API key. Install and start Ollama, download the models you intend to use, and configure the local endpoint if necessary:
 
@@ -165,7 +165,7 @@ Provider-specific overrides such as `OPENAI_MODEL` and `OPENAI_MODEL_2` are also
 
 ## Results
 
-Each run emits JSON lines and saves a Markdown summary and detailed JSON evidence under a unique `benchmark-runs/session-2/` subdirectory. Set `BENCHMARK_OUTPUT_DIR` to choose another new directory. The original published assignment artifacts remain intact.
+Each run emits JSON lines and saves a Markdown summary and detailed JSON evidence under a unique `benchmark-runs/session-2/` subdirectory. Set `BENCHMARK_OUTPUT_DIR` or `--output` to choose another new directory. The CLI checks that the destination is new before making requests, and exits with a nonzero status if configuration or provider requests fail. Failed attempts are retained in the evidence. The original published assignment artifacts remain intact.
 
 Expected topic matches are automatically scored from each final decision, including review decisions. Review factual accuracy of summaries, key points and practical relevance before recording full task success. First-attempt and final JSON validity use requested stages as the denominator. First output is measured at receipt of the first text delta. Total latency includes topic resolution and retries. Missing usage or pricing is marked unavailable.
 

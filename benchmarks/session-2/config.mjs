@@ -40,14 +40,18 @@ Two distinct model IDs are required; the providers may be the same.
 
 function targetFor(item, env) {
   const {provider,model,apiKeyEnv,baseUrl}=item;
-  if (!Object.hasOwn(defaults,provider)) throw Error('Unsupported provider: '+provider);
-  if (apiKeyEnv!==undefined && !/^[A-Z_][A-Z0-9_]*$/.test(apiKeyEnv)) throw Error('apiKeyEnv must be an environment variable name.');
+  if (typeof provider!=='string'||!Object.hasOwn(defaults,provider)) throw Error('Choose a supported provider: openai, gemini, openrouter or ollama.');
+  if(typeof model!=='string'||!model.trim())throw Error('Each target needs an exact model ID string.');
+  if (apiKeyEnv!==undefined && (typeof apiKeyEnv!=='string'||!/^[A-Z_][A-Z0-9_]*$/.test(apiKeyEnv))) throw Error('apiKeyEnv must be an environment variable name.');
+  if(baseUrl!==undefined&&typeof baseUrl!=='string')throw Error('baseUrl must be a string.');
   if (baseUrl!==undefined && provider!=='ollama') throw Error('baseUrl is only supported for Ollama.');
   if (apiKeyEnv!==undefined && provider==='ollama') throw Error('Ollama uses no API key.');
   const target=validateTarget({id:provider+':'+model,provider,model,displayName:model?.slice(0,80),baseUrl:baseUrl??env.OLLAMA_BASE_URL??providers.ollama.origin});
   const keyName=apiKeyEnv??provider.toUpperCase()+'_API_KEY';
   if(provider!=='ollama'&&!env[keyName])throw Error('Set '+keyName+' in your environment for '+provider+'.');
-  const key=provider==='ollama'?'':requireCredential(target,env[keyName]);
+  let key;
+  try{key=requireCredential(target,env[keyName]);}
+  catch{throw Error('Set a valid '+keyName+' credential in your environment.');}
   return {target,key};
 }
 
@@ -69,7 +73,8 @@ export async function resolveConfig(args=process.argv.slice(2),env=process.env) 
   }
   let config;
   if(values.config){
-    config=JSON.parse(await readFile(values.config,'utf8'));
+    const content=await readFile(values.config,'utf8');
+    try{config=JSON.parse(content);}catch{throw Error('Configuration file is not valid JSON. See config.example.json.');}
     assertKeys(config,['$schema','targets','mode','outputDirectory'],'config');
     if(!Array.isArray(config.targets)||config.targets.length!==2)throw Error('Configure exactly two targets.');
     for(const item of config.targets)assertKeys(item,['provider','model','apiKeyEnv','baseUrl'],'target');
