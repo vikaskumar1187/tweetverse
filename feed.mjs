@@ -19,6 +19,7 @@ export function withinView(record, view) {
     case 'inbox': return disposition === 'new' && Boolean(record.creators?.length);
     case 'bookmarks': return Boolean(record.bookmarked);
     case 'liked': return disposition === 'liked';
+    case 'favorites': return Boolean(record.favorite);
     case 'skipped': return disposition === 'skipped';
     case 'archived': return disposition === 'archived';
     default: return false;

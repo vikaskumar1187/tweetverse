@@ -1,3 +1,4 @@
+import {createAiWorkspace} from './ai-ui.mjs';
 import {extensionApi} from './webextension.mjs';
 import {accountHandle, element, external, getAll, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
 
@@ -26,14 +27,20 @@ let refreshRun;
 let inboxCategory = '';
 let refreshTimes = {};
 let restoredPreferences = false;
-const titles = {topics: 'Find by topic', inbox: 'Inbox', liked: 'My Feed', bookmarks: 'X Bookmarks', skipped: 'Skipped', archived: 'Archive'};
+const titles = {topics: 'Find by topic', inbox: 'Inbox', liked: 'My Feed', favorites: 'Favourites', bookmarks: 'X Bookmarks', skipped: 'Skipped', archived: 'Archive'};
 const emptyMessages = {
   inbox: 'Add an account to see its recent posts.',
-  liked: 'Like an inbox post or add an X link to start your feed.',
+  liked: 'Save an inbox post or add an X link to start your feed.',
+  favorites: 'Star a post to keep it here for quick reference.',
   bookmarks: 'Refresh bookmarks to review recent items from your X account.',
   skipped: 'Skipped posts appear here so you can recover them.',
   archived: 'Archived posts appear here.'
 };
+
+let aiWorkspace;
+const ai = () => aiWorkspace ??= createAiWorkspace(() => postTopics);
+$('#open-ai-settings').addEventListener('click', () => ai().settings());
+$('#open-benchmark').addEventListener('click', () => ai().benchmark());
 
 function report(error) {
   status.textContent = error.message;
@@ -288,11 +295,24 @@ function renderRecord(record, excerpt = '') {
   if (disposition === 'skipped') buttons.append(action('Undo skip', () => setDisposition(record, 'new')));
   if (disposition === 'liked') buttons.append(action('Archive', () => setDisposition(record, 'archived')));
   if (disposition === 'archived') buttons.append(action('Restore', () => setDisposition(record, 'liked')));
+  const favorite = action(record.favorite ? '★ Favourited' : '☆ Favourite', () =>
+    changeRecord(record.id, current => ({...current, favorite: !current.favorite})));
+  favorite.setAttribute('aria-pressed', String(Boolean(record.favorite)));
+  buttons.append(favorite);
   buttons.append(action(record.posts.length > 1 ? `Read thread · ${record.posts.length}` : 'Read', async () => openReader(record)));
   buttons.append(action('Add to series', async () => {
     addSeriesRecords([record]);
     openSeries();
   }));
+  if (rootPost?.text?.trim()) {
+    const aiActions = element('div', '', 'ai-card-actions');
+    for (const [mode,label] of [['analysis','✦ Analyze'],['chat','Chat'],['topic','Suggest topic']]) {
+      const control = action(label, () => ai().open(record, rootPost.text, mode));
+      control.className = 'ai-launch';
+      aiActions.append(control);
+    }
+    buttons.append(aiActions);
+  }
   buttons.append(external('View on X ↗', record.url));
   card.append(buttons, edit);
   return card;
@@ -394,6 +414,9 @@ function resetCategoryForm() {
   $('#category-cancel').hidden = true;
 }
 
+const expandedBranches = new Set();
+$('#category-search').addEventListener('input', renderCategories);
+
 function renderCategories() {
   const form = $('#category-form');
   const kind = $('#taxonomy').value;
@@ -403,30 +426,91 @@ function renderCategories() {
   const labels = kind === 'post' ? postTopics : categories;
   const noun = kind === 'post' ? 'topic' : 'category';
   selectOptions(form.elements.parent, 'No parent', labels.filter(label => !editingCategory || !inTopic([label], editingCategory)));
-  $('#category-list').replaceChildren(...labels.map(category => {
-    const item = element('li');
-    item.append(element('span', category));
-    const buttons = element('div', '', 'account-actions');
-    buttons.append(action('Edit', async () => {
+  const query = $('#category-search').value.trim().toLowerCase();
+  const shown = labels.filter(path => !query || path.includes(query) ||
+    labels.some(other => other.includes(query) && inTopic([other], path)));
+  const children = new Map();
+  const source = kind === 'post' ? records : people;
+  const counts = new Map();
+  for (const entry of source) for (const path of withParents(entry.topics ?? [])) {
+    counts.set(path, (counts.get(path) ?? 0) + 1);
+  }
+  for (const path of shown) {
+    const parent = path.split(' → ').slice(0, -1).join(' → ');
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(path);
+  }
+  function branch(category) {
+    const item = element('li', '', 'tree-node');
+    const row = element('div', '', 'tree-row');
+    const nested = children.get(category) ?? [];
+    const key = kind + ':' + category;
+    const subtree = element('ul', '', 'tree-children');
+    const expanded = query || expandedBranches.has(key) || (!category.includes(' → ') && !expandedBranches.has('closed:' + key));
+    subtree.hidden = !expanded;
+    if (nested.length) {
+      const disclosure = action(expanded ? '▾' : '▸', async () => {
+        if (expanded) { expandedBranches.delete(key); expandedBranches.add('closed:' + key); }
+        else { expandedBranches.add(key); expandedBranches.delete('closed:' + key); }
+        renderCategories();
+      });
+      disclosure.className = 'tree-disclosure';
+      disclosure.setAttribute('aria-expanded', String(Boolean(expanded)));
+      disclosure.setAttribute('aria-label', 'Toggle ' + category);
+      row.append(disclosure);
+    }
+    const label = action(category.split(' → ').at(-1), async () => {
+      if (view !== (kind === 'post' ? 'topics' : 'inbox')) {
+        $('#views').querySelector('[data-view=' + (kind === 'post' ? 'topics' : 'inbox') + ']').click();
+      }
+      if (kind === 'person') inboxCategory = category;
+      $('#topic').value = category;
+      render();
+    });
+    label.className = 'tree-label';
+    row.append(label, element('span', String(counts.get(category) ?? 0), 'tree-count'));
+    const menu = element('details', '', 'tree-menu');
+    const summary = element('summary', '⋯');
+    summary.setAttribute('aria-label', 'Manage ' + category);
+    menu.append(summary, action('Add child', async () => {
+      editingCategory = '';
+      expandedBranches.add(key);
+      renderCategories();
+      form.elements.name.value = '';
+      form.elements.parent.value = category;
+      $('#category-submit').textContent = 'Add ' + noun;
+      $('#category-cancel').hidden = false;
+      form.elements.name.focus();
+    }), action('Rename / move', async () => {
       editingCategory = category;
       renderCategories();
       const parts = category.split(' → ');
       form.elements.name.value = parts.at(-1);
       form.elements.parent.value = parts.slice(0, -1).join(' → ');
-      $('#category-submit').textContent = `Save ${noun}`;
+      $('#category-submit').textContent = 'Save ' + noun;
       $('#category-cancel').hidden = false;
       form.elements.name.focus();
-    }), action('Delete', async () => {
-      if (!window.confirm(`Delete “${category}” and its descendants? Their assignments will be removed.`)) return;
+    }), action('Delete branch', async () => {
+      if (!window.confirm('Delete “' + category + '” and its descendants? Assignments will be removed.')) return;
       await navigator.locks.request('tweetverse-catalog', async () => {
         await extensionApi().storage.local.set(categoryChange(await getAll(), category, '', kind));
       });
       resetCategoryForm();
-      $('#category-status').textContent = `Deleted ${noun}.`;
+      renderCategories();
+      $('#category-status').textContent = 'Deleted ' + noun + '.';
     }));
-    item.append(buttons);
+    row.append(menu);
+    item.append(row);
+    if (nested.length) {
+      subtree.append(...nested.map(branch));
+      item.append(subtree);
+    }
     return item;
-  }));
+  }
+  const roots = children.get('') ?? [];
+  $('#category-list').replaceChildren(...(roots.length ? roots.map(branch) :
+    [element('li', query ? 'No matches' : 'No categories yet', 'muted')]));
+
 }
 
 $('#taxonomy-switch').addEventListener('click', event => {
@@ -822,7 +906,7 @@ $('#export').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 extensionApi().storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && Object.keys(changes).some(key => !key.startsWith('draft:'))) refresh().catch(report);
+  if (area === 'local' && Object.keys(changes).some(key => !key.startsWith('draft:') && !key.startsWith('ai:'))) refresh().catch(report);
 });
 navigator.locks.request('tweetverse-catalog', async () => {
   const values = await extensionApi().storage.local.get([

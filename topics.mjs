@@ -22,7 +22,7 @@ export function findTopicRecords(records, query, kind = '', topic = '') {
   }).sort((left, right) => right.rank - left.rank);
 }
 
-export const maxPathDepth = 8;
+export const maxPathDepth = 64;
 
 export function topicPaths(values) {
   const paths = values.map(value => normalize(value).split(/\s*[→>/]\s*/u));

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tweetverse",
-  "version": "1.7.7",
+  "version": "1.18.0",
   "description": "Save X posts and threads into a searchable collection of people and topics.",
   "permissions": [
     "activeTab",
@@ -10,7 +10,11 @@
   ],
   "optional_host_permissions": [
     "https://x.com/*",
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://api.openai.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://openrouter.ai/*"
   ],
   "action": {
     "default_popup": "capture.html",
