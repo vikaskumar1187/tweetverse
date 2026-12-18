@@ -1,3 +1,4 @@
+import {createAiBridge} from './ai-bridge.mjs';
 import {createServer} from 'node:http';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createDiscovery, PublicFeedError} from './discovery.mjs';
@@ -96,7 +97,7 @@ function upstreamMessage(error) {
   return 'The X request failed. Try again later.';
 }
 
-export function createCompanion(latest, database, searchAccounts, discovery, {configured = false} = {}) {
+export function createCompanion(latest, database, searchAccounts, discovery, {configured = false, aiBridge = createAiBridge()} = {}) {
   return createServer(async (request, response) => {
     const origin = request.headers.origin;
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -115,7 +116,7 @@ export function createCompanion(latest, database, searchAccounts, discovery, {co
     }
     if (request.method === 'OPTIONS') {
       response.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE');
-      response.setHeader('Access-Control-Allow-Headers', 'X-Tweetverse, Content-Type');
+      response.setHeader('Access-Control-Allow-Headers', 'X-Tweetverse, Content-Type, Authorization');
       response.writeHead(204).end();
       return;
     }
@@ -125,6 +126,7 @@ export function createCompanion(latest, database, searchAccounts, discovery, {co
     } catch {
       return send(400, {error: 'Invalid request target.'});
     }
+    if (['/ai/stream','/ai/models'].includes(url.pathname)) return aiBridge(request, response, send);
     if (request.headers['x-tweetverse'] !== 'public-feed') {
       return send(403, {error: 'Open Tweetverse to refresh.'});
     }
