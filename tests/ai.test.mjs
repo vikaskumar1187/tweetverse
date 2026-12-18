@@ -336,3 +336,92 @@ test('encrypted backup restores keys and selected default, wrong password and ta
   const tampered={...envelope,ciphertext:btoa(Array.from(bytes,c=>String.fromCharCode(c)).join(''))};
   await assert.rejects(()=>decryptBackup(tampered,password),/Could not unlock/);
 });
+
+test('each tweet workspace isolates saved analyses by model and retains run provenance',async()=>{
+  const {openWorkspace,modelSession,recordRun}=await import('../ai-workspace-state.mjs');
+  const a={id:'a',provider:'openai',model:'gpt-6-luna'},b={id:'b',provider:'openai',model:'gpt-5.4-nano'};
+  const workspace=openWorkspace(null,'tweet');
+  modelSession(workspace,a).analysis={summary:'Luna answer'};
+  assert.equal(modelSession(workspace,b).analysis,undefined);
+  recordRun(workspace,a,{mode:'analysis',totalMs:100,cost:0.001});
+  recordRun(workspace,b,{mode:'analysis',totalMs:200,cost:0.002});
+  const restored=openWorkspace(JSON.parse(JSON.stringify(workspace)),'tweet');
+  assert.equal(modelSession(restored,a).analysis.summary,'Luna answer');
+  assert.equal(restored.runs[0].target.model,b.model);
+  assert.equal(openWorkspace(restored,'changed tweet').runs.length,0);
+  assert.equal(openWorkspace({tweet:'tweet',analysis:{summary:'legacy'}},'tweet').legacy.analysis.summary,'legacy');
+});
+
+test('runtime model choices include cached models across configured providers without duplicating credentials', async () => {
+  const {runtimeModels, runtimeModelId, verifyRuntimeModel} = await import('../ai-runtime-models.mjs');
+  const {catalogueId} = await import('../ai-catalog-cache.mjs');
+  const openai = {id:'openai',provider:'openai',model:'gpt-6-luna',displayName:'Default'};
+  const gemini = {id:'gemini',provider:'gemini',model:'gemini-2.5-flash',displayName:'Flash'};
+  const inactive = {id:'inactive',provider:'openrouter',model:'openrouter/free',displayName:'Inactive'};
+  const config = {defaultId:openai.id,targets:[openai,gemini,inactive]};
+  const keys = {openai:'example-openai',gemini:'example-gemini'};
+  const catalogues = {
+    [await catalogueId(openai,keys.openai)]:{models:[{id:openai.model},{id:'gpt-5.4-nano'}]},
+    [await catalogueId(gemini,keys.gemini)]:{models:[{id:gemini.model},{id:'gemini-2.5-flash-lite'}]}
+  };
+  const storage = {get:async key => key==='ai:model-catalogues'?{[key]:catalogues}:{}};
+  const options = await runtimeModels(storage,config,keys);
+  assert.deepEqual(options.map(item=>item.target.model),[openai.model,gemini.model,'gpt-5.4-nano','gemini-2.5-flash-lite']);
+  assert.equal(new Set(options.map(item=>runtimeModelId(item.target))).size,4);
+  assert.equal(verifyRuntimeModel(options[2],config,keys),keys.openai);
+  assert.equal(verifyRuntimeModel(options[3],config,keys),keys.gemini);
+  assert.throws(()=>verifyRuntimeModel(options[2],{targets:[gemini]},keys),/configuration changed/);
+  assert.throws(()=>verifyRuntimeModel(options[2],config,{}),/credential/);
+  assert.deepEqual(config.targets,[openai,gemini,inactive]);
+});
+
+test('chat continues across runtime models while model analyses remain independent', async () => {
+  const {openWorkspace,modelSession,conversationFor,startConversation}=await import('../ai-workspace-state.mjs');
+  const a={id:'key',provider:'openai',model:'first'}, b={...a,model:'second'};
+  const workspace=openWorkspace(null,'tweet');
+  const analysis={summary:'First model insight'};
+  modelSession(workspace,a).analysis=analysis;
+  const conversation=conversationFor(workspace,a);
+  conversation.history.push({question:'Explain',answer:'First answer',model:a.model});
+  assert.equal(conversationFor(workspace,b),conversation);
+  assert.equal(conversationFor(workspace,b).analysis,analysis);
+  assert.equal(modelSession(workspace,b).analysis,undefined);
+  modelSession(workspace,b).analysis={summary:'Independent analysis'};
+  assert.equal(conversationFor(workspace,b).analysis,analysis);
+  const restored=openWorkspace(JSON.parse(JSON.stringify(workspace)),'tweet');
+  assert.equal(conversationFor(restored,b).history[0].model,a.model);
+  assert.equal(startConversation(restored).analysis,undefined);
+  assert.deepEqual(conversationFor(restored,b).history,[]);
+  assert.equal(modelSession(restored,a).analysis.summary,'First model insight');
+});
+
+test('evidence preserves exact prompts, raw invalid replies, retry errors, timing and usage', async () => {
+  const {requestValidated}=await import('../ai-analysis.mjs');
+  const {createRunTrace,validationCounts}=await import('../ai-run-trace.mjs');
+  let clock=0;
+  const trace=createRunTrace({provider:'ollama',model:'local'},()=>clock);
+  const schema={type:'object',properties:{answer:{type:'string'}}};
+  let attempt=0;
+  const prompts=[];
+  const result=await requestValidated({stage:'chat',instructions:'Answer',input:{tweet:'sample',question:'why'},schema,verify:()=>{},
+    onEvent:trace.event,send:async ({prompt,onText,onUsage})=>{
+      prompts.push(prompt);
+      clock+=5;
+      const raw=++attempt===1?'broken':'{"answer":"valid"}';
+      onText(raw);
+      clock+=10;
+      onUsage({prompt_tokens:12,completion_tokens:3});
+      return raw;
+    }});
+  const evidence=trace.finish();
+  assert.equal(result.answer,'valid');
+  assert.equal(evidence.firstMs,5);
+  assert.equal(evidence.totalMs,30);
+  assert.equal(evidence.usage.input,24);
+  assert.equal(evidence.attempts[0].raw,'broken');
+  assert.equal(evidence.attempts[0].status,'invalid');
+  assert.equal(evidence.attempts[1].prompt,prompts[1]);
+  assert.match(evidence.attempts[1].prompt,/Validation error/);
+  assert.equal(evidence.attempts[1].raw,'{"answer":"valid"}');
+  assert.deepEqual(validationCounts([{calls:evidence.attempts}]),{stages:1,firstValid:0,finalValid:1,attempts:2,validAttempts:1});
+});

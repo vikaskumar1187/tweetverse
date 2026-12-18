@@ -1,3 +1,6 @@
+import {createRunTrace,downloadEvidence} from './ai-run-trace.mjs';
+import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
+import {openWorkspace,modelSession,recordRun,conversationFor,startConversation} from './ai-workspace-state.mjs';
 import {exportBackup, parseBackup, portableKey, scopeFor, exportEncryptedBackup, encryptedBackupEnvelope, decryptBackup} from './ai-backup.mjs';
 import {readCatalogue, loadCatalogue} from './ai-catalog-cache.mjs';
 import {normalizeCredential, credentialFor, requireCredential} from './ai-credentials.mjs';
@@ -5,7 +8,6 @@ import {modelMetadata, sortModels, capabilityNames} from './ai-model-rates.mjs';
 import {modelPresets} from './ai-models.mjs';
 import {createBenchmark} from './benchmark-ui.mjs';
 import {parseImport, applyImport, validSecret, environmentNames} from './ai-import.mjs';
-import {summarizeUsage} from './ai-usage.mjs';
 import {element as el} from './catalog.mjs';
 import {extensionApi} from './webextension.mjs';
 import {childPath, withParents} from './topics.mjs';
@@ -609,25 +611,23 @@ export function createAiWorkspace(getPaths) {
     if (analyzer.dialog.open) return;
     const defaultTarget = config.targets.find(target => target.id === config.defaultId) ?? config.targets[0];
     if (config.enabled === false || !defaultTarget) { showSettings(defaultTarget?.id); return; }
-    const ready = target => target.provider === 'ollama' || Boolean(credentialFor(target,keys));
-    if (!ready(defaultTarget) && !config.targets.some(ready)) { showSettings(defaultTarget.id); return; }
-    let target = defaultTarget;
-    const menu = el('details', '', 'ai-menu');
-    const selection = el('summary');
-    menu.append(selection);
-    const more = el('details');
-    more.append(el('summary', 'More models…'));
-    function choose(model) {
-      target = model;
-      selection.textContent = (model === defaultTarget ? 'Default · ' : '') + model.displayName;
-      menu.open = more.open = false;
-    }
-    choose(ready(defaultTarget) ? defaultTarget : config.targets.find(ready));
-    menu.append(button('Default · ' + defaultTarget.displayName, () => choose(defaultTarget)), more);
-    for (const model of config.targets.filter(item => item.id !== defaultTarget.id)) {
-      more.append(button(model.displayName + ' · ' + providers[model.provider].label + ' · ' + model.model, () => choose(model)));
-    }
-    if (more.children.length === 1) more.append(el('p', 'Add another target in AI Providers.', 'muted'));
+    const choices = await runtimeModels(storage, config, keys);
+    if (!choices.length) { showSettings(defaultTarget.id); return; }
+    let selectedOption = choices.find(item => item.target.id === defaultTarget.id && item.target.model === defaultTarget.model) ?? choices[0];
+    let target = selectedOption.target;
+    const menu = el('select');
+    menu.className = 'ai-runtime-model';
+    menu.setAttribute('aria-label', 'AI model');
+    menu.append(...choices.map(option => new Option(
+      runtimeModelLabel(option, defaultTarget.id, defaultTarget.model), runtimeModelId(option.target))));
+    menu.value = runtimeModelId(target);
+    let onTargetChange=()=>{};
+    menu.addEventListener('change', () => {
+      selectedOption = choices.find(option => runtimeModelId(option.target) === menu.value);
+      target = selectedOption.target;
+      onTargetChange();
+    });
+    const modelPicker = field('AI model', menu);
     const auto = input('checkbox');
     auto.checked = config.autoTag ?? true;
     const toggle = field('Auto-tag', auto);
@@ -641,8 +641,9 @@ export function createAiWorkspace(getPaths) {
     const applied = el('div', '', 'ai-applied');
     const cacheKey = 'ai:workspace:' + record.id;
     const previous = (await storage.get(cacheKey))[cacheKey];
-    let session = previous?.tweet === tweet ? previous : {tweet, history: []};
-    session.history ??= [];
+    let workspace=openWorkspace(previous,tweet);
+    let session=modelSession(workspace,target);
+    let chat=conversationFor(workspace,target);
     let mode = 'analysis';
     const conversation = el('section', '', 'ai-conversation');
     const question = el('textarea');
@@ -668,11 +669,15 @@ export function createAiWorkspace(getPaths) {
     if (!relatedInputs.length) related.append(el('p', 'No related tagged tweets yet.', 'muted'));
     composer.append(question, related);
     function renderHistory() {
-      conversation.replaceChildren(...session.history.flatMap(turn => [
-        el('p', turn.question, 'ai-question'), el('p', turn.answer, 'ai-answer')
+      conversation.replaceChildren(...chat.history.flatMap(turn => [
+        el('p', turn.question, 'ai-question'), el('small',[turn.provider,turn.model].filter(Boolean).join(' · '),'muted'), el('p', turn.answer, 'ai-answer')
       ]));
     }
     renderHistory();
+    const historyPanel=el('details','','ai-run-history');
+    const historyBody=el('div');
+    const historyTitle=el('summary','AI results & measurements');
+    historyPanel.append(historyTitle,button('Export tweet AI evidence',()=>downloadEvidence('tweetverse-ai-evidence.json',{tweet,workspace})),historyBody);
     const cancel = button('Cancel', () => active?.abort());
     cancel.hidden = true;
 
@@ -773,6 +778,81 @@ export function createAiWorkspace(getPaths) {
       }));
     }
 
+    function renderRunHistory() {
+      historyTitle.textContent='AI results & measurements · '+workspace.runs.length;
+      historyBody.replaceChildren();
+      if(workspace.runs.length){
+        const table=el('table','','benchmark-table');
+        const head=el('tr');
+        head.append(...['Model','Task','First output','Total','Valid replies','Input / output','Cost'].map(label=>el('th',label)));
+        const thead=el('thead');thead.append(head);
+        const tbody=el('tbody');
+        for(const entry of workspace.runs){
+          const row=el('tr');
+          row.append(...[entry.target.model,entry.mode,entry.firstMs==null?'—':Math.round(entry.firstMs)+' ms',
+            Math.round(entry.totalMs)+' ms',entry.valid+'/'+entry.attempts,
+            entry.usageComplete===false?'Incomplete':(entry.inputTokens??'—')+' / '+(entry.outputTokens??'—'),
+            entry.cost==null?'Unavailable':'$'+entry.cost.toFixed(6)].map(value=>el('td',String(value))));
+          tbody.append(row);
+        }
+        table.append(thead,tbody);
+        const scroll=el('div','','ai-evidence-table');scroll.append(table);historyBody.append(scroll);
+      }
+      for(const entry of workspace.runs){
+        const detail=el('details');
+        const heading=entry.target.model+' · '+entry.mode+' · '+new Date(entry.at).toLocaleString();
+        detail.append(el('summary',heading),el('p',
+          Math.round(entry.totalMs)+' ms total · '+(entry.firstMs==null?'No first output':Math.round(entry.firstMs)+' ms first output')+
+          ' · '+entry.calls+' calls · '+entry.valid+'/'+entry.attempts+' valid replies · '+
+          (entry.cost==null?'Cost unavailable':'$'+entry.cost.toFixed(6)),'muted'));
+        if(entry.trace){
+          detail.append(el('p','Input '+entry.inputTokens+' tokens · output '+entry.outputTokens+' tokens' + (entry.usageComplete?'':' · incomplete usage'),'muted'));
+          for(const call of entry.trace){
+            const evidence=el('details');
+            evidence.append(el('summary',call.stage+' · attempt '+call.attempt+' · '+call.status+' · '+Math.round(call.totalMs)+' ms'),
+              el('p',call.retryReason??call.error??''),el('h4','Exact prompt'),el('pre',call.prompt??'','ai-stream'),
+              el('h4','Raw output'),el('pre',call.raw??'','ai-stream'),
+              el('h4','Usage'),el('pre',JSON.stringify(call.usageSummary,null,2),'ai-stream'));
+            detail.append(evidence);
+          }
+        }
+        if(entry.question)detail.append(el('p','Question · '+entry.question));
+        if(entry.error)detail.append(el('p',entry.error));
+        const answer=entry.outcome?.analysis;
+        if(answer){
+          if(answer.summary)detail.append(el('p',answer.summary));
+          if(answer.answer)detail.append(el('p',answer.answer));
+          for(const point of answer.keyPoints??[])detail.append(el('p','• '+point));
+          if(answer.practicalRelevance)detail.append(el('p',answer.practicalRelevance));
+          const resolution=entry.outcome.resolution;
+          const path=resolution.decision==='create'?childPath(resolution.parentId,resolution.name):resolution.topicId??resolution.decision;
+          detail.append(el('p','Topic · '+path));
+        }
+        historyBody.append(detail);
+      }
+      if(workspace.legacy){
+        const legacy=el('details');
+        legacy.append(el('summary','Previous results · model unknown'),el('p',workspace.legacy.analysis?.summary??''));
+        for(const turn of workspace.legacy.history??[])legacy.append(el('p',turn.question),el('p',turn.answer));
+        historyBody.append(legacy);
+      }
+      if(!workspace.runs.length&&!workspace.legacy)historyBody.append(el('p','Run an AI action to see its result and measurements here.','muted'));
+    }
+    function refreshSession() {
+      session=modelSession(workspace,target);
+      result.replaceChildren();
+      topic.replaceChildren();
+      metrics.textContent='';
+      applied.replaceChildren();
+      appliedPath=undefined;
+      renderHistory();
+      const context=mode==='chat'?chat:session;
+      if(context.analysis)showResult(context.analysis);
+      if(context.outcome)showTopics(context.outcome);
+      feedback.textContent='Selected '+target.displayName+(mode==='chat'?' · continuing this tweet’s conversation':' · ready for a new request');
+    }
+    onTargetChange=refreshSession;
+    renderRunHistory();
     const run = button('Analyze', async () => {
       const requestMode = mode;
       const asked = question.value.trim();
@@ -782,22 +862,17 @@ export function createAiWorkspace(getPaths) {
         feedback.textContent = 'Saved suggestions · no model call';
         return;
       }
-      if (requestMode === 'analysis' && session.analysis) {
-        showResult(session.analysis);
-        if (session.outcome) showTopics(session.outcome);
-        feedback.textContent = 'Saved analysis · no model call';
-        return;
-      }
       const selected = target;
-      const start = performance.now();
-      let firstOutput;
-      const usageByCall = new Map();
+      const trace=createRunTrace(selected);
+      let completedOutcome;
+      let runError;
+
       metrics.textContent = '';
       const autoTag = auto.checked;
       const controller = new AbortController();
       const {signal} = controller;
       active = controller;
-      run.disabled = auto.disabled = menu.inert = true;
+      run.disabled = auto.disabled = menu.disabled = true;
       cancel.hidden = false;
       if (requestMode === 'analysis') result.replaceChildren();
       topic.replaceChildren();
@@ -809,24 +884,20 @@ export function createAiWorkspace(getPaths) {
         signal.throwIfAborted();
         if (!granted) throw new Error('Allow access to this provider to analyze the tweet.');
         const fresh = await load();
-        const saved = fresh.config.targets.find(item => item.id === selected.id);
         if (fresh.config.enabled === false) throw new Error('Enable AI features in Settings first.');
-        if (!saved || JSON.stringify(saved) !== JSON.stringify(selected)) throw new Error('This model changed. Reopen the analyzer.');
+        const credential = verifyRuntimeModel(selectedOption, fresh.config, fresh.keys);
         const outcome = await analyzeTweet({
-          target: selected, key: credentialFor(selected,fresh.keys), tweet, paths: getPaths(), signal,
-          mode: requestMode, question: asked, analysisContext: session.analysis, history: session.history,
+          target: selected, key: credential, tweet, paths: getPaths(), signal,
+          mode: requestMode, question: asked, analysisContext: chat.analysis, history: chat.history,
           related: relatedInputs.filter(item => item.checkbox.checked).slice(0, 6).map(item => item.text.slice(0, 1500)),
           onEvent(event) {
+            trace.event(event);
             if (event.type === 'start') {
-              usageByCall.set(event.stage + ':' + event.attempt, null);
               preview.textContent = '';
               preview.hidden = true;
               const phase = ({analysis: 'Analyzing tweet', chat: 'Answering question', topic: 'Suggesting topics'})[event.stage] ?? 'Checking similar topics';
               feedback.textContent = phase + (event.attempt === 2 ? ' · retrying: ' + event.error : '…');
-            } else if (event.type === 'usage') {
-              usageByCall.set(event.stage + ':' + event.attempt, event.usage);
             } else if (event.type === 'text') {
-              firstOutput ??= performance.now() - start;
               preview.hidden = false;
               preview.textContent += event.delta;
               preview.scrollTop = preview.scrollHeight;
@@ -837,21 +908,26 @@ export function createAiWorkspace(getPaths) {
           }
         });
         signal.throwIfAborted();
+        completedOutcome=outcome;
         const {resolution} = outcome;
-        if (requestMode === 'analysis') session.analysis = outcome.analysis;
+        if (requestMode === 'analysis') {
+          session.analysis = outcome.analysis;
+          if (!chat.history.length) { chat.analysis=outcome.analysis; chat.outcome=outcome; }
+        }
         if (requestMode === 'chat') {
-          session.history.push({question: asked, answer: outcome.analysis.answer});
-          session.history = session.history.slice(-30);
+          chat.history.push({question: asked, answer: outcome.analysis.answer, provider:selected.provider, model:selected.model});
+          chat.outcome=outcome;
           question.value = '';
           renderHistory();
         }
-        session.outcome = outcome;
-        await storage.set({[cacheKey]: session});
+        if(requestMode!=='chat') session.outcome = outcome;
+
         feedback.textContent = outcome.resolutionError ? 'Topic check needs your review · ' + outcome.resolutionError : 'Complete · ' + selected.displayName;
         showTopics(outcome);
         if (autoTag && resolution.decision === 'reuse') await apply(resolution.topicId, {signal});
 
       } catch (error) {
+        runError=signal.aborted?'Canceled':error.message;
         feedback.textContent = signal.aborted ? 'Analysis canceled.' :
           error.name === 'TimeoutError' ? 'Provider timed out. Try again.' :
           error instanceof TypeError ? 'Could not reach the selected endpoint. Check connectivity.' : error.message;
@@ -859,15 +935,24 @@ export function createAiWorkspace(getPaths) {
           feedback.append(document.createTextNode(' '),button('Fix credential',()=>{analyzer.dialog.close();showSettings(selected.id);}));
         }
       } finally {
-        const usage = summarizeUsage(selected, [...usageByCall.values()]);
-        const duration = ((performance.now() - start) / 1000).toFixed(2);
+        const measurement=trace.finish();
+        const usage=measurement.usage;
+        const firstOutput=measurement.firstMs;
+        const calls=measurement.attempts;
+        const duration = (measurement.totalMs / 1000).toFixed(2);
         metrics.textContent = duration + ' s total · ' +
-          (firstOutput === undefined ? 'no output' : (firstOutput / 1000).toFixed(2) + ' s first output') +
-          ' · ' + usageByCall.size + ' calls · ' +
+          (firstOutput === null ? 'no output' : (firstOutput / 1000).toFixed(2) + ' s first output') +
+          ' · ' + calls.length + ' calls · ' +
           (usage.complete ? (usage.input + usage.output) + ' tokens' : 'token count incomplete') +
           ' · ' + (usage.cost === null ? 'cost unavailable' : '$' + usage.cost.toFixed(6) + ' estimated');
+        if(calls.length){
+          recordRun(workspace,selected,{mode:requestMode,question:requestMode==='chat'?asked:undefined,outcome:completedOutcome,
+            error:runError??completedOutcome?.resolutionError,totalMs:measurement.totalMs,firstMs:firstOutput,
+            calls:calls.length,attempts:calls.length,valid:calls.filter(call=>call.valid).length,inputTokens:usage.input,outputTokens:usage.output,cost:usage.cost,usageComplete:usage.complete,trace:calls});
+          try{await storage.set({[cacheKey]:workspace});renderRunHistory();}catch{feedback.textContent+=' · Could not save local AI history.';}
+        }
         preview.hidden = cancel.hidden = true;
-        run.disabled = auto.disabled = menu.inert = false;
+        run.disabled = auto.disabled = menu.disabled = false;
         if (active === controller) active = undefined;
       }
     }, true);
@@ -881,8 +966,9 @@ export function createAiWorkspace(getPaths) {
       result.hidden = next === 'topic';
       run.textContent = next === 'chat' ? 'Send question' : next === 'topic' ? 'Find suggested topics' : 'Analyze tweet';
       for (const node of tabs.children) node.setAttribute('aria-pressed', String(node.dataset.mode === next));
+      refreshSession();
       if (next === 'chat') question.focus();
-      feedback.textContent = next === 'chat' ? 'Ask a follow-up question. Saved analysis is reused.' : next === 'topic' ? 'Choose Find suggested topics to classify this tweet.' : 'Choose Analyze tweet to generate insights.';
+      feedback.textContent = next === 'chat' ? 'Switch models to continue the same conversation. Recent six turns and the saved analysis are sent as context.' : next === 'topic' ? 'Choose Find suggested topics to classify this tweet.' : 'Analyze tweet generates a fresh result with the selected model.';
     }
     for (const [value, label] of Object.entries(labels)) {
       const tab = button(label, () => setMode(value));
@@ -892,15 +978,43 @@ export function createAiWorkspace(getPaths) {
     if (session.analysis) showResult(session.analysis);
     if (session.outcome) showTopics(session.outcome);
     setMode(initialMode);
-    toolbar.append(menu, toggle, run, cancel, button('Refresh AI result', () => {
+    const freshTopic=button('Regenerate topic', () => {
       if (run.disabled) return;
-      if (mode === 'analysis') delete session.analysis;
-      if (mode === 'topic') delete session.outcome;
+      if (mode !== 'topic') return;
+      delete session.outcome;
       run.click();
+    });
+    const chatActions=el('details','','ai-chat-actions');
+    chatActions.append(el('summary','Conversation options'),button('Start fresh chat',async()=>{
+      if(run.disabled||!window.confirm('Start a fresh conversation using only the tweet? Previous measurements will be kept.'))return;
+      chat=startConversation(workspace);
+      question.value='';
+      await storage.set({[cacheKey]:workspace});
+      setMode('chat');
+      updateActions();
+    }),button('Chat from selected analysis',async()=>{
+      if(run.disabled||!session.analysis)return;
+      if(chat.history.length&&!window.confirm('Start a new conversation from this analysis? Previous measurements will be kept.'))return;
+      chat=startConversation(workspace,session.analysis);
+      if(session.outcome?.analysis===session.analysis)chat.outcome=session.outcome;
+      question.value='';
+      await storage.set({[cacheKey]:workspace});
+      setMode('chat');
+      updateActions();
+    }),button('Clear this tweet’s AI history',async()=>{
+      if(run.disabled||!window.confirm('Clear saved AI results and chats for this tweet across all models?'))return;
+      workspace=openWorkspace(null,tweet);
+      chat=conversationFor(workspace,target);
+      await storage.set({[cacheKey]:workspace});
+      refreshSession();renderRunHistory();
     }));
+    toolbar.append(modelPicker,toggle,run,cancel,freshTopic,chatActions);
+    function updateActions(){freshTopic.hidden=mode!=='topic';}
+    for(const tab of tabs.children)tab.addEventListener('click',updateActions);
+    updateActions();
     analyzer.body.replaceChildren(el('p', tweet, 'ai-tweet'), tabs, toolbar,
       el('small', 'Analyze sends this tweet and relevant topic paths to your selected provider.', 'muted'),
-      feedback, metrics, preview, result, conversation, composer, topic, applied);
+      feedback, metrics, preview, result, conversation, composer, topic, applied, historyPanel);
     analyzer.dialog.showModal();
   }
   return {settings: showSettings, open, benchmark: () => benchmark().catch(error => { benchmarkPanel.body.replaceChildren(el('p', error.message)); if (!benchmarkPanel.dialog.open) benchmarkPanel.dialog.showModal(); })};

@@ -71,24 +71,31 @@ export async function requestValidated({send, stage, instructions, input, schema
   let error;
   for (let attempt = 1; attempt <= 2; attempt++) {
     signal?.throwIfAborted();
-    onEvent?.({type: 'start', stage, attempt, error: error?.message});
-    const raw = await send({
-      prompt: attempt === 1 ? base : base + '\nCorrect the previous response. Validation error: ' + error.message,
-      schema, schemaName: stage, signal,
-      onText: delta => onEvent?.({type: 'text', stage, attempt, delta}),
-      onUsage: usage => onEvent?.({type: 'usage', stage, attempt, usage})
-    });
-    signal?.throwIfAborted();
+    const prompt = attempt === 1 ? base : base + '\nCorrect the previous response. Validation error: ' + error.message;
+    onEvent?.({type: 'start', stage, attempt, error: error?.message, prompt, input, schema});
+    let raw;
+    try {
+      raw = await send({
+        prompt,
+        schema, schemaName: stage, signal,
+        onText: delta => onEvent?.({type: 'text', stage, attempt, delta}),
+        onUsage: usage => onEvent?.({type: 'usage', stage, attempt, usage})
+      });
+      signal?.throwIfAborted();
+    } catch (failure) {
+      onEvent?.({type:'failed', stage, attempt, error:failure.message});
+      throw failure;
+    }
     try {
       let value;
       try { value = JSON.parse(raw); } catch { throw new Error('Reply must be a complete JSON object.'); }
       validateSchema(value, schema);
       verify(value);
-      onEvent?.({type: 'valid', stage, attempt});
+      onEvent?.({type: 'valid', stage, attempt, raw});
       return value;
     } catch (failure) {
       error = failure;
-      onEvent?.({type: 'invalid', stage, attempt, error: error.message});
+      onEvent?.({type: 'invalid', stage, attempt, raw, error: error.message});
     }
   }
   throw new Error('The model failed validation twice. ' + error.message);
