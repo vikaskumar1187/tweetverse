@@ -13,7 +13,10 @@ test('manifest entry points and script references exist', async () => {
   const read = file => readFile(new URL(`../${file}`, import.meta.url), 'utf8');
   const manifest = JSON.parse(await read('manifest.json'));
   assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.optional_host_permissions, ['https://x.com/*', 'http://127.0.0.1/*']);
+  for (const origin of ['https://x.com/*', 'http://127.0.0.1/*', 'http://localhost/*',
+    'https://api.openai.com/*', 'https://generativelanguage.googleapis.com/*', 'https://openrouter.ai/*']) {
+    assert.ok(manifest.optional_host_permissions.includes(origin), origin);
+  }
   for (const page of [manifest.action.default_popup, 'shelf.html']) {
     const html = await read(page);
     for (const [, file] of html.matchAll(/(?:src|href)="([^":]+\.(?:mjs|css|html))"/g)) await read(file);

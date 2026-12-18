@@ -47,7 +47,7 @@ test('nested paths include all ancestors and match descendants without matching 
   assert.deepEqual(withParents(labels), ['lang', 'lang → go', 'lang → go → interfaces']);
   assert.equal(inTopic(labels, 'lang → go'), true);
   assert.equal(inTopic(labels, 'lang → rust'), false);
-  assert.throws(() => topicPaths(['a/b/c/d/e/f/g/h/i']), /up to 8 levels/);
+  assert.throws(() => topicPaths([Array(65).fill('a').join('/')]), /up to 64 levels/);
 });
 
 test('post topic edits leave the matching account category alone', () => {
@@ -67,7 +67,7 @@ test('inline and sidebar topic names create the same nested path', () => {
   assert.equal(childPath('lang → go', ' Interfaces '), 'lang → go → interfaces');
   assert.equal(childPath('', 'Systems'), 'systems');
   assert.throws(() => childPath('lang', 'Go/Interfaces'), /single name/);
-  assert.throws(() => childPath('a → b → c → d → e → f → g → h', 'i'), /up to 8 levels/);
+  assert.throws(() => childPath(Array(64).fill('a').join(' → '), 'i'), /up to 64 levels/);
 });
 
 test('empty post searches can suggest the intended account category', () => {
