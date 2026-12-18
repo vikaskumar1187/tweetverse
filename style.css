@@ -321,3 +321,8 @@ dialog::backdrop { background: #172b2690; }
 .ai-model-catalog .muted { font-size:.77rem; }
 .ai-model-details { font-size:.8rem; line-height:1.6; color:var(--green); background:#e8f1eb; border-radius:8px; padding:9px; overflow-wrap:anywhere; }
 .ai-model-catalog select { max-width:100%; text-overflow:ellipsis; }
+
+.ai-run-history { border:1px solid var(--line); border-radius:12px; padding:12px; margin-top:16px; background:#f6f9f7; }
+.ai-run-history > summary { font-weight:700; }
+.ai-run-history details { border-top:1px solid var(--line); padding-top:8px; margin-top:8px; }
+.ai-run-history details p { margin:7px 0; white-space:pre-wrap; }

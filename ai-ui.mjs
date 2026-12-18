@@ -1,3 +1,4 @@
+import {openWorkspace,modelSession,recordRun} from './ai-workspace-state.mjs';
 import {exportBackup, parseBackup, portableKey, scopeFor, exportEncryptedBackup, encryptedBackupEnvelope, decryptBackup} from './ai-backup.mjs';
 import {readCatalogue, loadCatalogue} from './ai-catalog-cache.mjs';
 import {normalizeCredential, credentialFor, requireCredential} from './ai-credentials.mjs';
@@ -617,10 +618,12 @@ export function createAiWorkspace(getPaths) {
     menu.append(selection);
     const more = el('details');
     more.append(el('summary', 'More models…'));
+    let onTargetChange=()=>{};
     function choose(model) {
       target = model;
       selection.textContent = (model === defaultTarget ? 'Default · ' : '') + model.displayName;
       menu.open = more.open = false;
+      onTargetChange();
     }
     choose(ready(defaultTarget) ? defaultTarget : config.targets.find(ready));
     menu.append(button('Default · ' + defaultTarget.displayName, () => choose(defaultTarget)), more);
@@ -641,8 +644,8 @@ export function createAiWorkspace(getPaths) {
     const applied = el('div', '', 'ai-applied');
     const cacheKey = 'ai:workspace:' + record.id;
     const previous = (await storage.get(cacheKey))[cacheKey];
-    let session = previous?.tweet === tweet ? previous : {tweet, history: []};
-    session.history ??= [];
+    let workspace=openWorkspace(previous,tweet);
+    let session=modelSession(workspace,target);
     let mode = 'analysis';
     const conversation = el('section', '', 'ai-conversation');
     const question = el('textarea');
@@ -673,6 +676,10 @@ export function createAiWorkspace(getPaths) {
       ]));
     }
     renderHistory();
+    const historyPanel=el('details','','ai-run-history');
+    const historyBody=el('div');
+    const historyTitle=el('summary','AI results & measurements');
+    historyPanel.append(historyTitle,historyBody);
     const cancel = button('Cancel', () => active?.abort());
     cancel.hidden = true;
 
@@ -773,6 +780,52 @@ export function createAiWorkspace(getPaths) {
       }));
     }
 
+    function renderRunHistory() {
+      historyTitle.textContent='AI results & measurements · '+workspace.runs.length;
+      historyBody.replaceChildren();
+      for(const entry of workspace.runs){
+        const detail=el('details');
+        const heading=entry.target.model+' · '+entry.mode+' · '+new Date(entry.at).toLocaleString();
+        detail.append(el('summary',heading),el('p',
+          Math.round(entry.totalMs)+' ms total · '+(entry.firstMs==null?'No first output':Math.round(entry.firstMs)+' ms first output')+
+          ' · '+entry.calls+' calls · '+entry.valid+'/'+entry.attempts+' valid replies · '+
+          (entry.cost==null?'Cost unavailable':'$'+entry.cost.toFixed(6)),'muted'));
+        if(entry.question)detail.append(el('p','Question · '+entry.question));
+        if(entry.error)detail.append(el('p',entry.error));
+        const answer=entry.outcome?.analysis;
+        if(answer){
+          if(answer.summary)detail.append(el('p',answer.summary));
+          if(answer.answer)detail.append(el('p',answer.answer));
+          for(const point of answer.keyPoints??[])detail.append(el('p','• '+point));
+          if(answer.practicalRelevance)detail.append(el('p',answer.practicalRelevance));
+          const resolution=entry.outcome.resolution;
+          const path=resolution.decision==='create'?childPath(resolution.parentId,resolution.name):resolution.topicId??resolution.decision;
+          detail.append(el('p','Topic · '+path));
+        }
+        historyBody.append(detail);
+      }
+      if(workspace.legacy){
+        const legacy=el('details');
+        legacy.append(el('summary','Previous results · model unknown'),el('p',workspace.legacy.analysis?.summary??''));
+        for(const turn of workspace.legacy.history??[])legacy.append(el('p',turn.question),el('p',turn.answer));
+        historyBody.append(legacy);
+      }
+      if(!workspace.runs.length&&!workspace.legacy)historyBody.append(el('p','Run an AI action to see its result and measurements here.','muted'));
+    }
+    function refreshSession() {
+      session=modelSession(workspace,target);
+      result.replaceChildren();
+      topic.replaceChildren();
+      metrics.textContent='';
+      applied.replaceChildren();
+      appliedPath=undefined;
+      renderHistory();
+      if(session.analysis)showResult(session.analysis);
+      if(session.outcome)showTopics(session.outcome);
+      feedback.textContent='Selected '+target.displayName+(session.analysis?' · saved analysis available':' · ready for a fresh request');
+    }
+    onTargetChange=refreshSession;
+    renderRunHistory();
     const run = button('Analyze', async () => {
       const requestMode = mode;
       const asked = question.value.trim();
@@ -791,6 +844,9 @@ export function createAiWorkspace(getPaths) {
       const selected = target;
       const start = performance.now();
       let firstOutput;
+      let completedOutcome;
+      let runError;
+      let attempts=0,valid=0;
       const usageByCall = new Map();
       metrics.textContent = '';
       const autoTag = auto.checked;
@@ -818,11 +874,14 @@ export function createAiWorkspace(getPaths) {
           related: relatedInputs.filter(item => item.checkbox.checked).slice(0, 6).map(item => item.text.slice(0, 1500)),
           onEvent(event) {
             if (event.type === 'start') {
+              attempts++;
               usageByCall.set(event.stage + ':' + event.attempt, null);
               preview.textContent = '';
               preview.hidden = true;
               const phase = ({analysis: 'Analyzing tweet', chat: 'Answering question', topic: 'Suggesting topics'})[event.stage] ?? 'Checking similar topics';
               feedback.textContent = phase + (event.attempt === 2 ? ' · retrying: ' + event.error : '…');
+            } else if (event.type === 'valid') {
+              valid++;
             } else if (event.type === 'usage') {
               usageByCall.set(event.stage + ':' + event.attempt, event.usage);
             } else if (event.type === 'text') {
@@ -837,6 +896,7 @@ export function createAiWorkspace(getPaths) {
           }
         });
         signal.throwIfAborted();
+        completedOutcome=outcome;
         const {resolution} = outcome;
         if (requestMode === 'analysis') session.analysis = outcome.analysis;
         if (requestMode === 'chat') {
@@ -846,12 +906,13 @@ export function createAiWorkspace(getPaths) {
           renderHistory();
         }
         session.outcome = outcome;
-        await storage.set({[cacheKey]: session});
+
         feedback.textContent = outcome.resolutionError ? 'Topic check needs your review · ' + outcome.resolutionError : 'Complete · ' + selected.displayName;
         showTopics(outcome);
         if (autoTag && resolution.decision === 'reuse') await apply(resolution.topicId, {signal});
 
       } catch (error) {
+        runError=signal.aborted?'Canceled':error.message;
         feedback.textContent = signal.aborted ? 'Analysis canceled.' :
           error.name === 'TimeoutError' ? 'Provider timed out. Try again.' :
           error instanceof TypeError ? 'Could not reach the selected endpoint. Check connectivity.' : error.message;
@@ -866,6 +927,12 @@ export function createAiWorkspace(getPaths) {
           ' · ' + usageByCall.size + ' calls · ' +
           (usage.complete ? (usage.input + usage.output) + ' tokens' : 'token count incomplete') +
           ' · ' + (usage.cost === null ? 'cost unavailable' : '$' + usage.cost.toFixed(6) + ' estimated');
+        if(attempts){
+          recordRun(workspace,selected,{mode:requestMode,question:requestMode==='chat'?asked:undefined,outcome:completedOutcome,
+            error:runError??completedOutcome?.resolutionError,totalMs:performance.now()-start,firstMs:firstOutput??null,
+            calls:usageByCall.size,attempts,valid,inputTokens:usage.input,outputTokens:usage.output,cost:usage.cost});
+          try{await storage.set({[cacheKey]:workspace});renderRunHistory();}catch{feedback.textContent+=' · Could not save local AI history.';}
+        }
         preview.hidden = cancel.hidden = true;
         run.disabled = auto.disabled = menu.inert = false;
         if (active === controller) active = undefined;
@@ -892,15 +959,27 @@ export function createAiWorkspace(getPaths) {
     if (session.analysis) showResult(session.analysis);
     if (session.outcome) showTopics(session.outcome);
     setMode(initialMode);
-    toolbar.append(menu, toggle, run, cancel, button('Refresh AI result', () => {
+    toolbar.append(menu, toggle, run, cancel, button('Run again with selected model', () => {
       if (run.disabled) return;
       if (mode === 'analysis') delete session.analysis;
       if (mode === 'topic') delete session.outcome;
       run.click();
+    }),button('Clear this model’s chat',async()=>{
+      if(run.disabled||!window.confirm('Clear chat for this model on this tweet?'))return;
+      session.history=[];
+      if(session.outcome?.analysis?.answer)delete session.outcome;
+      workspace.runs=workspace.runs.filter(entry=>!(entry.mode==='chat'&&entry.target.id===target.id&&entry.target.model===target.model));
+      await storage.set({[cacheKey]:workspace});
+      refreshSession();renderRunHistory();
+    }),button('Clear this tweet’s AI history',async()=>{
+      if(run.disabled||!window.confirm('Clear saved AI results and chats for this tweet across all models?'))return;
+      workspace=openWorkspace(null,tweet);
+      await storage.set({[cacheKey]:workspace});
+      refreshSession();renderRunHistory();
     }));
     analyzer.body.replaceChildren(el('p', tweet, 'ai-tweet'), tabs, toolbar,
       el('small', 'Analyze sends this tweet and relevant topic paths to your selected provider.', 'muted'),
-      feedback, metrics, preview, result, conversation, composer, topic, applied);
+      feedback, metrics, preview, result, conversation, composer, topic, applied, historyPanel);
     analyzer.dialog.showModal();
   }
   return {settings: showSettings, open, benchmark: () => benchmark().catch(error => { benchmarkPanel.body.replaceChildren(el('p', error.message)); if (!benchmarkPanel.dialog.open) benchmarkPanel.dialog.showModal(); })};

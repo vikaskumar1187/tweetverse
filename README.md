@@ -1,4 +1,4 @@
-# Tweetverse 1.18.0
+# Tweetverse 1.19.0
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -172,3 +172,9 @@ Use AI Providers → Export models & catalogues before removing the extension or
 ## 1.18.0 — Encrypted credential backup
 
 AI Providers → Export encrypted backup (includes keys) creates a password-protected JSON file containing saved models, default model, auto-tag preference, catalogues, locally stored cloud API credentials and the optional local pairing token. Encryption uses AES-256-GCM with a random salt, random IV and PBKDF2-SHA256 with 600,000 iterations. Keep the password separately. Import configuration → select the encrypted file → enter password → Unlock & preview → Import models. Wrong passwords and altered ciphertext are rejected. Keys are never shown in the preview. Environment-variable keys remain in the system environment and are not exportable by the browser; their references are preserved. The ordinary export continues to omit credentials.
+
+## 1.19.0 — Per-tweet AI history and same-provider comparisons
+
+Analyze, Chat and Suggest topic maintain model-specific context per tweet. Selecting a different configured model opens its own saved results, or a fresh session. Run again with selected model explicitly starts a fresh request. AI results & measurements retains up to 100 completed/failed runs for each tweet and displays response details, model ID, latency, validation and estimated cost. Clear this model’s chat removes its local conversation, while Clear this tweet’s AI history resets AI history across models for that tweet.
+
+Compare models accepts two distinct model IDs from the same provider, including OpenAI. Choose Analyze (assignment baseline), Chat (identical question), or Suggest topic. For the CLI, set BENCHMARK_PROVIDERS=openai,openai and optionally OPENAI_MODEL and OPENAI_MODEL_2. Real measurements require provider credentials and an actual run; no synthetic results count toward the assignment.
