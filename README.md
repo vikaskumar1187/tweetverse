@@ -2,6 +2,22 @@
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
+## Assignment — Session 2 measured results
+
+Measured on 19 December 2026 (IST) using six identical synthetic tweet-analysis fixtures with two OpenAI models. Streaming, JSON schema validation, one validation retry and topic resolution are implemented. Both models returned valid JSON on every request stage.
+
+| Model | Task success | First-pass valid JSON | Final valid JSON | Median first output | Median latency | Estimated total cost (USD) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| gpt-6-luna | 4/6 (66.7%) | 7/7 (100%) | 7/7 (100%) | 1,067 ms | 1,867 ms | $0.0006871 |
+| gpt-6.3-astra | 5/6 (83.3%) | 8/8 (100%) | 8/8 (100%) | 1,654 ms | 3,988 ms | $0.062760 |
+
+Task success is evaluated against the predefined expected topic and response quality. Latencies are medians and costs are usage-based estimates. No validation retry was needed in this live run.
+
+- [Full benchmark report and task-level evaluation](benchmarks/session-2-results.md)
+- [Original JSON evidence — exact inputs, outputs, timings and usage](benchmarks/session-2-evidence.json)
+- [Reproduce the benchmark and choose models/providers](benchmarks/README.md)
+- [Session 2 YouTube demonstration](https://youtu.be/5M88pOBtVx8)
+
 ## Install
 
 1. Extract the ZIP, visit `chrome://extensions`, and enable **Developer mode**.
@@ -118,7 +134,7 @@ Set the default automatic or manual classification mode in AI Providers. Select 
 
 Analysis and conversation history are stored locally per tweet. Requests use a bounded topic shortlist, the last six conversation turns, and up to six explicitly selected related tweets. This release supports a 64-level topic-tree limit.
 
-The live two-model assignment benchmark requires your provider credentials and a running local model. See benchmarks/README.md. The automated tests exercise streaming, validation, retry, topic resolution and chat context with deterministic fixtures.
+The live two-model assignment benchmark requires credentials for your chosen cloud providers; Ollama requires a running local model only when selected. See benchmarks/README.md. The automated tests exercise streaming, validation, retry, topic resolution and chat context with deterministic fixtures.
 
 
 ## 1.10.0 — Reading and organization
@@ -177,7 +193,7 @@ AI Providers → Export encrypted backup (includes keys) creates a password-prot
 
 Analyze, Chat and Suggest topic maintain model-specific context per tweet. Selecting a different configured model opens its own saved results, or a fresh session. Run again with selected model explicitly starts a fresh request. AI results & measurements retains up to 100 completed/failed runs for each tweet and displays response details, model ID, latency, validation and estimated cost. Clear this model’s chat removes its local conversation, while Clear this tweet’s AI history resets AI history across models for that tweet.
 
-Compare models accepts two distinct model IDs from the same provider, including OpenAI. Choose Analyze (assignment baseline), Chat (identical question), or Suggest topic. For the CLI, set BENCHMARK_PROVIDERS=openai,openai and optionally OPENAI_MODEL and OPENAI_MODEL_2. Real measurements require provider credentials and an actual run; no synthetic results count toward the assignment.
+Compare models accepts two distinct model IDs from the same provider, including OpenAI. Choose Analyze (assignment baseline), Chat (identical question), or Suggest topic. For the CLI, set BENCHMARK_PROVIDERS=openai,openai and optionally OPENAI_MODEL and OPENAI_MODEL_2. The published live comparison uses GPT-6 Luna and GPT-6.3 Astra. Reproduction defaults to these models.
 
 ### Runtime model selection
 
