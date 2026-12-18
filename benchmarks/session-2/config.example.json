@@ -1,0 +1,8 @@
+{
+  "$schema": "./config.schema.json",
+  "mode": "analysis",
+  "targets": [
+    {"provider": "openai", "model": "gpt-6-luna", "apiKeyEnv": "OPENAI_API_KEY"},
+    {"provider": "openai", "model": "gpt-6.3-astra", "apiKeyEnv": "OPENAI_API_KEY"}
+  ]
+}

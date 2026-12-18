@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tweetverse Session 2 benchmark configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["targets"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "mode": {"enum": ["analysis", "chat", "topic"]},
+    "outputDirectory": {"type": "string", "minLength": 1},
+    "targets": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["provider", "model"],
+        "properties": {
+          "provider": {"enum": ["openai", "gemini", "openrouter", "ollama"]},
+          "model": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./:@-]{0,159}$"},
+          "apiKeyEnv": {"type": "string", "pattern": "^[A-Z_][A-Z0-9_]*$"},
+          "baseUrl": {"type": "string", "pattern": "^http://(localhost|127[.]0[.]0[.]1)(:[0-9]+)?/?$"}
+        }
+      }
+    }
+  }
+}
