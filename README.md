@@ -1,4 +1,4 @@
-# Tweetverse 1.7.7
+# Tweetverse 1.18.0
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -49,7 +49,7 @@ The companion listens on `127.0.0.1:43127`. It creates its SQLite database at `c
 - `feed.mjs` manages source membership and review state. Writes serialize across extension pages via one Web Lock.
 - `capture.mjs` and `shelf.mjs` implement the extension popup and reading workspace.
 
-Records from the prototype keep their IDs and remain readable. The release uses native Chrome Manifest V3 and JavaScript modules with no external runtime packages or model integration. Advanced public refresh uses the bundled Node.js companion.
+Records from the prototype keep their IDs and remain readable. The release uses native Chrome Manifest V3 and JavaScript modules with no external runtime packages. Advanced public refresh uses the bundled Node.js companion.
 
 ## Tests
 
@@ -74,7 +74,7 @@ The Firefox package uses the same feed and storage code as Chrome. Firefox for A
 ## Find by topic and organize the inbox
 
 - Open **Find by topic**, type a topic, and choose **Posts and threads**, **Threads**, or **Posts**. This searches text, tags, and notes already in Tweetverse. Results matched inside a collected thread show an excerpt. Ignored and archived items remain available through their own views.
-- In **Organize**, select **Account categories** or **Post topics**. Create, rename, or delete branches with up to eight levels. Assign multiple categories to an account using commas, with a full path such as `Go → Concurrency` for a subcategory.
+- In **Organize**, select **Account categories** or **Post topics**. Create, rename, or delete branches with up to 64 levels. Assign multiple categories to an account using commas, with a full path such as `Go → Concurrency` for a subcategory.
 - On a post, open **Topics and note** to add an existing topic from the dropdown or create a new topic under an optional parent. New topics are reusable across posts in this browser. To build a draft, filter by topic and choose **Build reading series**. Arrange the posts, add day labels and notes, then preview, save, or export Markdown.
 - In **Inbox**, a parent category includes accounts assigned to its children. A subcategory refresh includes its accounts and accounts in its descendants. Latest visible refresh uses X in your browser. Local topic search and tagging work independently.
 
@@ -94,3 +94,81 @@ Refresh existing accounts to enrich older text-only cards. Inbox and the reader 
 Use **Use handle** for a known X handle, and **Search by name** for the optional X API lookup. You can organize accounts and previously collected posts, and create, save, edit, or export Series Studio drafts without X sign-in or a companion. Drafts are saved in local browser storage for this extension. Use **Saved drafts → Import old companion drafts** once to copy drafts from a previous companion database. It does not overwrite local copies or delete the originals.
 
 Live refresh depends on what X displays in your browser. The companion is used for X API account discovery and historical fetching, or to import legacy drafts.
+
+
+## Session 2: AI tweet analysis
+
+1. Open **AI Providers → Add model**. Choose OpenAI, Google Gemini, OpenRouter, or Ollama. **Use sample model** fills in an example model ID and name for that provider. Enter your own cloud API key. For Ollama, install the selected model with `ollama pull qwen2.5:3b` and use a loopback URL such as `http://localhost:11434`.
+2. Save the target and choose a default. Search saved models by name, provider, or exact model ID. **Form** edits its fields. **JSON** displays the generated configuration and whether a credential is configured. Keys are stored separately in the browser profile and omitted from the copyable JSON.
+3. Click **Analyze tweet** on a card with saved text. Choose the default or a one-run override under **More models…**, set **Auto-tag**, then click **Analyze**. The selected provider receives the displayed text and relevant topic paths. Grant access to that provider when the browser prompts. For an Ollama origin rejection, configure Ollama to allow the installed extension’s origin in `OLLAMA_ORIGINS` and restart it.
+4. Watch the live response. Tweetverse validates the finished JSON and retries once on validation failure. A new or ambiguous suggestion can trigger a streamed follow-up to compare similar topics. Existing matches can be applied automatically with **Undo tag**. New topics require confirmation.
+
+See [the Session 2 benchmark](benchmarks/README.md) for reproducible inputs, scoring, and demo steps.
+
+
+## Session 2 — Tweet workspace (1.9.0)
+
+Open **Analyze tweet** on a saved post. The workspace has three tabs:
+
+- **Analyze** returns a summary, key points, practical relevance and ranked topic suggestions.
+- **Chat** starts from saved analysis and retains recent conversation history. Switching tabs does not call the model. Sending a question makes a streamed, schema-validated request. Related tagged tweets are opt-in and can be selected individually.
+- **Suggest topic** reuses the last validated suggestions when available. Otherwise it runs a smaller classification request. **Refresh AI result** explicitly requests a fresh response.
+
+Set the default automatic or manual classification mode in AI Providers. Select any ranked topic, modify its parent/name, choose an existing topic or reject the suggestions. New topics require an explicit creation action. Existing tags outside the workspace's current selection are preserved.
+
+Analysis and conversation history are stored locally per tweet. Requests use a bounded topic shortlist, the last six conversation turns, and up to six explicitly selected related tweets. This release supports a 64-level topic-tree limit.
+
+The live two-model assignment benchmark requires your provider credentials and a running local model. See benchmarks/README.md. The automated tests exercise streaming, validation, retry, topic resolution and chat context with deterministic fixtures.
+
+
+## 1.10.0 — Reading and organization
+
+The Organize panel has separate account-category and post-topic trees, live search, expandable branches, descendant counts and contextual add-child, rename/move and delete actions. Click a label to filter the feed. Favourites are independent of Save and Ignore. The AI workspace displays first-output latency, total duration, request count, provider-reported tokens and estimated USD cost when available. The OpenAI sample is GPT-6 Luna with reasoning disabled and a bounded completion budget. Standard public pricing references: https://developers.openai.com/api/docs/models/gpt-6-luna and https://developers.openai.com/api/docs/models/gpt-5.4-nano.
+
+## 1.11.0 — Credential setup
+
+Open AI Providers when enabling AI. Use the masked key field, import a local JSON or .env file, or use an environment credential. JSON imports support targets with provider, model, displayName, optional id, apiKey or apiKeyEnv, optional baseUrl (Ollama), and top-level defaultId and autoTag. Import displays model metadata and credential presence only. Use Remove credential to disconnect a target, or Remove model to delete it and its local credential. Imported secrets are stored in browser extension local storage; they are not encrypted by Tweetverse. Protect the browser profile and the original import file.
+
+For system environment credentials, launch the companion with OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY in its environment plus a randomly generated TWEETVERSE_AI_BRIDGE_TOKEN of at least 32 printable characters. On macOS or Linux, generate a token with `openssl rand -hex 32`, set it privately, then run `node companion/server.mjs`. In AI Providers → System environment setup, save the same token. Select System environment via companion for each model. The companion forwards streamed requests to the fixed provider endpoint and does not return the provider key to the extension. Removing a browser credential does not revoke the provider key. Stop the companion or rotate its token to revoke bridge access.
+
+The local bridge listens on loopback, checks the pairing token and restricts provider destinations and environment variable names. No API keys or pairing tokens are included in distributed builds. Masked browser storage is accessible to software with access to the browser profile; system environment mode keeps provider keys outside that profile.
+
+## 1.12.0 — Feed-first navigation and assignment benchmark
+
+Organize is at the top of the sidebar, with root branches expanded and account creation collapsed under Add or find accounts. Account category and post topic trees remain independent. Click an entry to filter the relevant feed; use its contextual menu to add, rename, move or delete branches. Topic paths support up to 64 levels.
+
+Open **Compare models** in the main header, choose two configured targets, and run the six fixed assignment tasks on each. This sends real requests and records streamed first output, total latency, first-attempt/final validation, usage-based estimated cost and the output for manual review. Grade each result for factual accuracy and the expected topic behavior, then export Markdown. Put the measured table in the repository. Missing rates or missing usage are marked unavailable. The CLI benchmark is still available for reproducibility.
+
+## 1.13.0 — Provider discovery and connection test
+
+Choose a provider, credential source, and a recommended model. The display name is populated automatically and can be edited. Load available models queries the selected provider account (or installed Ollama models). Test connection exercises a small streamed structured response and reports validation or transport failures. Existing saved keys can be reused when adding a second model from the same provider. JSON imports support either model targets or the standard provider environment-variable key names; dotenv imports let you select a preset before applying.
+
+To verify live OpenAI integration on the machine where OPENAI_API_KEY is available, run `node benchmarks/verify-live.mjs` from the extracted extension directory. It fetches available models and exercises Analyze, Chat and Suggest Topic with streaming and schema validation. It prints model IDs and diagnostics without printing credentials. Restart the companion after updating the extension for environment-based discovery.
+
+## 1.14.0 — Live model catalogue and sorting
+
+Choose provider and credential, then **Connect & load models**. When revisiting an existing configuration with granted host access, the catalogue refreshes automatically. Gemini pages are combined, OpenRouter returns supported text models and live token rates, and Ollama returns installed model sizes. OpenAI returns the API account's text-model IDs. Use search, choose a model, and mark it default.
+
+Sort by estimated cost (1,000 input and 300 output tokens), input price, output price, published capability tier, measured task success, measured median latency, or local model size, in either direction. Unknown rates and unmeasured values sort last. Capability tiers are a coarse published model positioning classification; use Compare Models for actual task accuracy and speed. Published rate snapshots are dated 2026-12-19 and reference the official provider pricing pages. OpenRouter rates come from its catalogue API. Ollama has zero API cost and consumes machine resources.
+
+
+## 1.15.0 — Direct API authentication and verification
+
+Manual and imported credentials connect straight to the selected provider. The optional companion is used only for environment-backed targets. Open AI Providers, select Direct API key, enter or replace the key, choose a model and click **Test & save**. The exact credential is validated using a minimal streamed JSON response and saved only after success. Test only is available for diagnostics without changing the stored configuration. Authentication errors identify the failing endpoint and never reproduce the upstream error message or key. OpenAI 401 errors offer a shortcut to its credential editor.
+
+The complete direct path is exercised in deterministic automated tests. Run `node benchmarks/verify-live.mjs` from the extracted source directory to verify discovery and all three workflows using a locally configured OpenAI key. No companion is required for that diagnostic.
+
+
+## 1.16.0 — Persistent model catalogue
+
+On first setup, enter a direct API key and use Test & save. Tweetverse requests the provider catalogue, selects an available economical model if the preset is unavailable, validates a streamed JSON response, and saves the credential and model. Model lists are cached in browser local storage by provider, endpoint, credential scope and a SHA-256 fingerprint of the credential. Revisiting the settings or configuring another model with the same credential reuses the saved catalogue. Refresh from provider explicitly fetches a new list. Failed discovery never replaces a successful saved list. The cache retains up to 20 recent catalogues and stores no raw credentials. Manual/JSON/dotenv setup requires no companion.
+
+Live API verification still requires provider access from the installed extension or the included local diagnostic.
+
+## 1.17.0 — Portable AI backup
+
+Use AI Providers → Export models & catalogues before removing the extension or loading it with a different browser extension ID. Import the generated JSON using Import configuration on the new installation. The backup includes configured model names, IDs, default and auto-tag preference plus saved provider model lists and pricing metadata. It excludes credentials, bridge tokens and credential fingerprints. Imported catalogues can be used offline and are marked imported until refreshed; enter keys again and use Test & save to validate actual access.
+
+## 1.18.0 — Encrypted credential backup
+
+AI Providers → Export encrypted backup (includes keys) creates a password-protected JSON file containing saved models, default model, auto-tag preference, catalogues, locally stored cloud API credentials and the optional local pairing token. Encryption uses AES-256-GCM with a random salt, random IV and PBKDF2-SHA256 with 600,000 iterations. Keep the password separately. Import configuration → select the encrypted file → enter password → Unlock & preview → Import models. Wrong passwords and altered ciphertext are rejected. Keys are never shown in the preview. Environment-variable keys remain in the system environment and are not exportable by the browser; their references are preserved. The ordinary export continues to omit credentials.

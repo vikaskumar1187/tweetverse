@@ -4,23 +4,10 @@
 <body class="dashboard">
 <header class="masthead">
   <div class="brand"><span class="brand-mark" aria-hidden="true">T</span><h1>Tweetverse</h1></div>
-  <div class="masthead-actions"><button id="open-series" type="button" class="secondary">Series</button><button id="refresh" type="button">Refresh inbox</button></div>
+  <div class="masthead-actions"><button id="open-benchmark" type="button" class="secondary">Compare models</button><button id="open-ai-settings" type="button" class="secondary">AI Providers</button><button id="open-series" type="button" class="secondary">Series</button><button id="refresh" type="button">Refresh inbox</button></div>
 </header>
 <main>
   <aside>
-    <section>
-      <h2>Accounts</h2>
-      <form id="account-search">
-        <label>Find or add an account<input name="query" type="search" placeholder="Name or @handle" maxlength="50" required></label>
-        <div class="record-actions"><button value="handle">Use handle</button><button value="name" class="secondary">Search saved</button></div>
-        <details id="advanced-search"><summary>Search X by name</summary><p class="muted">Uses the optional local companion and your X app credentials. X API charges may apply.</p><button value="api" class="secondary">Search X API</button></details>
-      </form>
-      <p id="account-search-status" role="status"></p>
-      <ul id="account-results" aria-label="Account search results" hidden></ul>
-      <form id="follow" class="account-edit"><label>X handle<input name="handle" placeholder="@karpathy" required></label><label>Categories<input name="topics" placeholder="Optional · AI, Agents" list="account-categories"></label><datalist id="account-categories"></datalist><button>Save account</button></form>
-      <div id="people"></div>
-      <details id="public-setup" class="feed-setup" hidden><summary>Advanced X API setup</summary><p>For historical ranges, higher limits, or account search, open a terminal in the extracted Tweetverse folder and run <code>node companion/server.mjs</code>. Leave it running. Set an X app bearer token in the companion’s environment. Check API access and billing in your X developer account before using this option. X API requests may incur charges.</p><button type="button" class="secondary" id="check-companion">Check connection</button><p id="companion-status" role="status"></p></details>
-    </section>
     <section class="category-manager">
       <h2>Organize</h2>
       <input type="hidden" id="taxonomy" value="person">
@@ -28,13 +15,26 @@
         <button type="button" value="person" aria-pressed="true">Account categories</button>
         <button type="button" value="post" aria-pressed="false">Post topics</button>
       </div>
-      <form id="category-form">
+      <label class="tree-search">Search tree<input id="category-search" type="search" placeholder="Find a topic or category"></label><ul id="category-list" aria-label="Category and topic tree"></ul><details class="tree-editor" open><summary>Add / edit branch</summary><form id="category-form">
         <label>Name<input name="name" required maxlength="60" placeholder="Concurrency"></label>
         <label>Parent<select name="parent"></select></label>
         <div class="record-actions"><button id="category-submit">Add category</button><button id="category-cancel" type="button" class="secondary" hidden>Cancel</button></div>
       </form>
-      <p id="category-status" role="status"></p>
-      <ul id="category-list"></ul>
+      <p id="category-status" role="status"></p></details>
+
+    </section>
+    <section>
+      <h2>Accounts</h2>
+      <details class="account-tools"><summary>Add or find accounts</summary><form id="account-search">
+        <label>Find or add an account<input name="query" type="search" placeholder="Name or @handle" maxlength="50" required></label>
+        <div class="record-actions"><button value="handle">Use handle</button><button value="name" class="secondary">Search saved</button></div>
+        <details id="advanced-search"><summary>Search X by name</summary><p class="muted">Uses the optional local companion and your X app credentials. X API charges may apply.</p><button value="api" class="secondary">Search X API</button></details>
+      </form>
+      <p id="account-search-status" role="status"></p>
+      <ul id="account-results" aria-label="Account search results" hidden></ul>
+      <form id="follow" class="account-edit"><label>X handle<input name="handle" placeholder="@karpathy" required></label><label>Categories<input name="topics" placeholder="Optional · AI, Agents" list="account-categories"></label><datalist id="account-categories"></datalist><button>Save account</button></form>
+      </details><div id="people"></div>
+      <details id="public-setup" class="feed-setup" hidden><summary>Advanced X API setup</summary><p>For historical ranges, higher limits, or account search, open a terminal in the extracted Tweetverse folder and run <code>node companion/server.mjs</code>. Leave it running. Set an X app bearer token in the companion’s environment. Check API access and billing in your X developer account before using this option. X API requests may incur charges.</p><button type="button" class="secondary" id="check-companion">Check connection</button><p id="companion-status" role="status"></p></details>
     </section>
     <section>
       <h2>Save a link</h2>
@@ -46,6 +46,7 @@
       <button type="button" data-view="inbox" aria-pressed="true">Inbox</button>
       <button type="button" data-view="topics" aria-pressed="false">Find by topic</button>
       <button type="button" data-view="liked" aria-pressed="false">My Feed</button>
+      <button type="button" data-view="favorites" aria-pressed="false">Favourites</button>
       <button type="button" data-view="bookmarks" aria-pressed="false">X Bookmarks</button>
       <button type="button" data-view="skipped" aria-pressed="false">Skipped</button>
       <button type="button" data-view="archived" aria-pressed="false">Archive</button>
