@@ -46,7 +46,7 @@ test('imports deduplicate and preserve skip, likes, notes and thread content', (
     assert.equal(refreshed.posts.length, 2);
     assert.equal(refreshed.posts[0].text, root.text);
     assert.equal(withinView(refreshed, 'bookmarks'), true);
-    assert.equal(withinView(refreshed, 'inbox'), false);
+    assert.equal(withinView(refreshed, 'inbox'), disposition==='liked');
     assert.equal(withinView(refreshed, disposition), true);
   }
 });
@@ -74,7 +74,7 @@ test('X DOM fixture keeps valid posts and deduplicates link-only entries', () =>
   const article = {
     getAttribute: () => null,
     querySelectorAll(selector) {
-      if (selector.startsWith('a[')) return [];
+      if (selector.startsWith('a[') || /show-more|socialContext/.test(selector)) return [];
       if (selector === 'time') return [{dateTime:root.date, closest: tag => tag.includes('[data-testid="tweet"]') ? article : {href:root.url}}];
       return [{
         closest: tag => tag.includes('[data-testid="tweet"]') ? article : null,
@@ -324,7 +324,7 @@ test('scroll collection stops on repeated snapshots and preserves the available 
     reads++;
     return batch;
   }, {handle: 'creator', limit: 500, cutoff: 0});
-  assert.equal(reads, 6);
+  assert.equal(reads, 10);
   assert.deepEqual(result.map(item => item.id), ['1']);
 });
 

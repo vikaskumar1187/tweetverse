@@ -37,6 +37,7 @@ test('Inbox renders on startup and refresh completes after a range change', asyn
   control('#category-form').elements.parent = new Control();
   const values = {};
   let onChanged;
+  let tabCreates=0;
   mock(globalThis, 'document', {querySelector: control, createElement: () => new Control(), createTextNode: text => text});
   mock(globalThis, 'window', new EventTarget());
   mock(globalThis, 'Option', class {
@@ -58,13 +59,13 @@ test('Inbox renders on startup and refresh completes after a range change', asyn
     },
     tabs: {
       query: async () => [],
-      create: async () => ({id: 1}),
+      create: async () => {tabCreates++;return {id:1};},
       get: async () => ({url: 'https://x.com/alexxubyte'}),
       remove: async () => {}
     },
     scripting: {executeScript: async () => [{result: {
       path: '/alexxubyte',
-      posts: [{url: 'https://x.com/alexxubyte/status/1', text: 'Timeline fixture', date: new Date().toISOString()}]
+      posts: [{url: 'https://x.com/alexxubyte/status/1', text: 'Timeline fixture '.repeat(60), date: new Date().toISOString()}]
     }}]}
   });
   await import('../shelf.mjs');
@@ -91,4 +92,15 @@ test('Inbox renders on startup and refresh completes after a range change', asyn
   assert.match(control('#status').textContent, /1 of 1 sources refreshed · 1 new posts/);
   assert.equal(control('#count').textContent, '1 post · last 7 days');
   assert.equal(control('#refresh').disabled, false);
+  const find=(node,label)=>node?.textContent===label?node:node?.children?.map(child=>find(child,label)).find(Boolean);
+  const requests=tabCreates;
+  const more=find(control('#records'),'Show more');
+  assert.ok(more,'Long post has an inline expansion button');
+  more.dispatchEvent(new Event('click'));
+  const less=find(control('#records'),'Show less');
+  assert.ok(less,'Expanded post stays in feed');
+  assert.equal(tabCreates,requests,'Cached full text needs no X request');
+  less.dispatchEvent(new Event('click'));
+  assert.ok(find(control('#records'),'Show more'));
+  assert.equal(tabCreates,requests);
 });
