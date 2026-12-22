@@ -130,10 +130,6 @@ dialog {
 }
 dialog::backdrop { background: #172b2690; }
 .reader-close { display: flex; justify-content: flex-end; margin-bottom: .75rem; }
-#reader-title { font-size: clamp(2rem, 5vw, 3rem); margin-bottom: .5rem; }
-.reader-post { margin-block: 1.5rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
-.reader-post p { font: 1.18rem/1.75 Georgia, serif; margin-top: .4rem; }
-.reader-error { color: #893a33; margin-top: .6rem; }
 @media (max-width: 540px) {
   .dashboard { padding-inline: .85rem; }
   .masthead h1 { font-size: 2rem; }
@@ -332,3 +328,24 @@ dialog::backdrop { background: #172b2690; }
 .ai-chat-actions { padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; }
 .ai-chat-actions summary { cursor: pointer; }
 .ai-chat-actions button { display: block; margin-top: 8px; }
+
+#following-list { max-height: 19rem; overflow: auto; margin-top: .65rem; }
+#following-list label { display: flex; align-items: center; gap: .5rem; overflow-wrap: anywhere; }
+#following-list input[type="checkbox"] { width: auto; flex: 0 0 auto; }
+#x-account-status { overflow-wrap: anywhere; }
+.sync-strip { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:.7rem; padding:.65rem .8rem; margin:.7rem 0; border:1px solid var(--line); border-radius:10px; background:#fff; }
+#sync-indicator { font-size:.85rem; color:var(--quiet); }
+#sync-indicator::before { content:""; display:inline-block; width:.5rem; height:.5rem; border-radius:50%; background:#437d69; margin-right:.45rem; }
+#feed-settings { margin:.55rem 0; }
+#feed-settings summary, #refresh-report summary { font-size:.85rem; }
+#more { display:block; margin:1.25rem auto; }
+.inline-post { min-width:0; }
+.post-preview .post-text { display:-webkit-box; -webkit-line-clamp:7; -webkit-box-orient:vertical; overflow:hidden; }
+.inline-reading-toggle { display:inline-flex; align-items:center; padding:.25rem 0; background:transparent; border:0; color:var(--green); font-weight:650; font-size:.9rem; }
+.inline-reading-toggle:hover { text-decoration:underline; }
+.inline-reading-toggle:focus-visible { outline:2px solid var(--green); outline-offset:4px; }
+.inline-reading-feedback { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; font-size:.85rem; color:var(--quiet); }
+.inline-thread { display:grid; gap:.55rem; }
+.inline-continuation { margin-left:1rem; padding:.65rem 0 .65rem 1rem; border-left:2px solid var(--line); }
+.inline-conversation { font-size:.85rem; }
+.inline-conversation[open] { padding:.65rem; background:#f5f8f6; border-radius:8px; }

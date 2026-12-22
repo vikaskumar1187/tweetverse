@@ -1,4 +1,4 @@
-# Tweetverse 1.23.0
+# Tweetverse 1.26.0
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -29,11 +29,11 @@ Task success is evaluated against the predefined expected topic and response qua
 | View | Use it for |
 | --- | --- |
 | Inbox | Manually refresh recent posts by selected accounts. Like a post to put it in My Feed or Skip it to clear the inbox. |
-| My Feed | Search posts and notes, filter by author or topic, open the reader, or export the filtered collection. |
-| X Bookmarks | Refresh the bookmarks currently rendered on your signed-in X page. Save and Ignore work here too. Use Show skipped and archived to review hidden items again. |
+| My Feed | Search posts and notes, filter by author or topic, expand posts inline, or export the filtered collection. |
+| X Bookmarks | Collect bookmarks from your signed-in X page, analyze and assign topics, or explicitly remove bookmarks on X. |
 | Skipped and Archive | Recover skipped or archived content. |
 
-Open any individual X post and use the extension popup to save it with the replies or continuations you select. In the shelf reader, **Load visible continuations** collects later rendered posts by the same author as suggestions. Their exact reply relationships are unavailable to this browser capture, so choose the continuations manually through the popup when exact grouping matters.
+Open any individual X post and use the extension popup to save it with the replies or continuations you select. In a feed card, **Conversation → Find visible continuations** collects later rendered posts by the same author as suggestions. Their exact reply relationships are unavailable to this browser capture, so choose the continuations manually through the popup when exact grouping matters.
 
 ## Refresh without setup
 
@@ -42,6 +42,24 @@ Open Inbox, leave Source on **Browser**, and click **Refresh inbox**. Grant X si
 The Inbox range also filters the posts already collected. Selecting a longer range does not guarantee that X serves older posts. **See X API setup** explains the optional advanced history requirements.
 
 **Refresh results** shows what each account returned. If X asks for sign-in, use **Sign in to X**, then **Retry failed sources**. Successful sources and previously collected posts are retained. Advanced setup is shown when using the X API refresh or opening X name search. Review X API access and billing before using these options.
+
+## Reading posts and threads
+
+Long posts expand and collapse directly in the feed. Full text already cached locally requires no network request. Truncated posts show an inline loading indicator while the original post is read. If X still exposes only an excerpt, the card provides Retry and Open on X. Saved threads expand under the original post, with optional continuation discovery. AI analysis and topic actions remain on the card.
+
+## Everyday synchronization
+
+X Home reads the personalized timeline X renders for the signed-in browser account. My accounts reads the accounts you curate locally, and X Bookmarks loads the signed-in bookmark collection. Choose Connect and enable sync once, or start with Enable automatic sync for public profiles. Automatic refresh runs on the active shelf view when opened, when the browser window regains focus, and every five minutes while the shelf is visible. It avoids foregrounding worker tabs and stops after reaching known posts or a bounded collection budget. Pause sync at any time. Manual refresh remains available if X needs a visible tab.
+
+Scroll through cached posts in batches of 30. X Home also requests older batches at the end of the list, up to 500 posts per collection session, subject to what X renders. Saved posts remain in My accounts until skipped or archived. The last selected view and sync preference persist. Feed settings holds advanced limits and source options.
+
+The extension collects rendered X content and does not intercept session credentials. It cannot guarantee an exact replica of X's timeline ordering, complete history, or immediate reconciliation of changes made outside Tweetverse.
+
+## Signed-in X account and coverage
+
+Open Accounts → Connect and manage X. Sign in on X and choose Connect and enable sync. Load your following list, search it and import selected accounts into local categories. Use Follow or Unfollow on X from the account list. X Bookmarks has its own refresh limit, and bookmark cards support topic assignment, AI analysis, and removal on X. Each remote change requires confirmation and is checked against the signed-in account. Removing a bookmark retains the local copy and its topics.
+
+Browser refresh scrolls through X's rendered timeline, with optional replies and reposts. Refresh results report the requested count, collected count and stop reason. X may restrict history or stop rendering before the requested limit. Repost date filtering uses the original post date. Previously collected posts remain available after partial refreshes. X cookies remain in the browser session.
 
 ## Advanced X API and Series Studio
 
@@ -54,9 +72,9 @@ node companion/server.mjs
 The companion listens on `127.0.0.1:43127`. It creates its SQLite database at `companion/tweetverse.sqlite` by default. Set `TWEETVERSE_DB` to an absolute path outside the extracted folder if you want a legacy draft database or API cache to carry across updates. Series Studio works without starting the companion.
 
 - **Find accounts.** Use **Search saved** to filter saved handles or **Use handle** to add an exact @handle locally. **Search X API** is a separate opt-in for discovery by name and uses the companion.
-- **Optional X API refresh.** Select **X API** as the Inbox source for deeper retrieval. Set `X_APP_BEARER_TOKEN` privately in the companion environment before starting it. Use the app-only bearer token for an X developer app with timeline access and billing configured. X API reads may incur charges. The token stays in the companion process. Choose an Inbox category to refresh only its accounts, or All categories for the combined inbox. Starter accounts are added once: Alex Xu and Arpit Bhayani in System Design, @golang in Go, and Karpathy in AI. In Inbox, choose a person, a category, or both. Fetch public posts supports the latest available posts or a 7-, 30-, 90-, or 365-day window, with a limit of 1–500 posts per account (15 by default, with 30/50/100 presets and a custom option). Results are newest first and subject to X timeline coverage. The companion caches each account/range/limit separately for two minutes. Use Advanced X API setup → Check connection to distinguish a stopped companion from a missing credential.
+- **Optional X API refresh.** Select **X API** as the Inbox source for deeper retrieval. Set `X_APP_BEARER_TOKEN` privately in the companion environment before starting it. Use the app-only bearer token for an X developer app with timeline access and billing configured. X API reads may incur charges. The token stays in the companion process. Choose an Inbox category to refresh only its accounts, or All categories for the combined inbox. Starter accounts are added once: Alex Xu and Arpit Bhayani in System Design, @golang in Go, and Karpathy in AI. In Inbox, choose a person, a category, or both. Fetch public posts supports the latest available posts or a 7-, 30-, 90-, or 365-day window, with a limit of 1–500 posts per account (50 by default, with 30/50/100 presets and a custom option). Results are newest first and subject to X timeline coverage. The companion caches each account/range/limit separately for two minutes. Use Advanced X API setup → Check connection to distinguish a stopped companion from a missing credential.
 - **Series.** Filter posts, choose **Add filtered posts** in Series Studio or add individual posts, enter a title and an optional day count, then preview. The day count describes the series. Use the date filter to choose dated posts already in your collection. Reorder entries, add notes, and select replies individually. Each source links to its conversation on X. Save a draft, then open **Saved drafts** to edit, export, or delete it.
-- **Personal data.** X Bookmarks still uses your signed-in browser session. Account lists, review choices, saved posts and Series Studio drafts stay in browser extension storage. The optional companion database holds temporary API results and any legacy drafts. Personal login and sync are future work.
+- **Personal data.** X Bookmarks still uses your signed-in browser session. Account lists, review choices, saved posts and Series Studio drafts stay in browser extension storage. The optional companion database holds temporary API results and any legacy drafts. X sign-in uses the existing browser session.
 
 ## Architecture
 
@@ -79,7 +97,7 @@ From the extension directory, run `node --test tests/*.test.mjs` with Node.js 22
 
 ## Assignment demo
 
-Add a technical account, refresh the inbox, Like one useful post, Skip another, and show the result in My Feed and Skipped. Refresh X Bookmarks, then open a saved thread in the reader. End by showing that tags and notes make the feed searchable. Aim for 60–90 seconds.
+Add a technical account, refresh the inbox, Like one useful post, Skip another, and show the result in My Feed and Skipped. Refresh X Bookmarks, then expand a saved thread in place. End by showing that tags and notes make the feed searchable. Aim for 60–90 seconds.
 
 ## Firefox desktop
 
@@ -103,7 +121,7 @@ The Firefox package uses the same feed and storage code as Chrome. Firefox for A
 The app credential belongs in the companion's environment. Access to the companion is local to this machine. The browser profile controls access to local drafts. On POSIX the companion restricts the legacy database file to its owner. The archive excludes local databases, exports, and environment files. Exported notes and bookmark records can contain private material if you choose to include them.
 
 ## Rich posts
-Refresh existing accounts to enrich older text-only cards. Inbox and the reader show links, avatars, images and video previews when X exposes them. Show more opens the reader and tries the original post for fuller text. View on X is available for the original, unavailable media and video playback.
+Refresh existing accounts to enrich older text-only cards. Feed cards show links, avatars, images and video previews when X exposes them. Show more expands the same card. If X supplied only an excerpt, Tweetverse reads the exact original post and caches any fuller text. Show less collapses the card without discarding it. View on X is available for the original, unavailable media and video playback.
 
 ## Extension-only workflows
 
@@ -210,6 +228,6 @@ Compare models runs the same six baseline fixtures on two model IDs, regardless 
 
 The CLI validates the configuration and reserves a new output directory before any model request. Transport and validation failures produce a nonzero exit status with saved evidence. The regression suite exercises same-provider and mixed-provider CLI runs, all four provider adapters, all three modes, separate keys, output collisions, authentication failures and the browser benchmark workflow with simulated responses.
 
-### 1.23.0 — Workflow reliability and local data integrity
+### 1.25.0 — Workflow reliability and local data integrity
 
 Improves partial-post refresh, legacy records, duplicate handling, explicit selection of visible continuations, topic name validation and correction, concurrent AI and benchmark writes, custom model selection, backup restoration and provider error handling. Local storage uses unlimitedStorage for growing collections and benchmark evidence, and Chrome restricts extension storage to trusted extension contexts. Provider-side availability and X rendering still determine live coverage. Automated browser-API simulations exercise automatic topic reuse, undo and confirmed nested topic creation.
