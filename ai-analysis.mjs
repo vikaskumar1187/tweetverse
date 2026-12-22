@@ -37,6 +37,7 @@ function checkTopic(kind, {topicId, name, parentId}, candidates) {
       || (parentId && !known(parentId)) || parentId.split(' → ').length >= maxPathDepth) {
       throw new Error('Creation needs an empty topicId, a single topic name of 1–60 characters, and a listed parentId or empty root.');
     }
+    childPath(parentId,name);
   } else if (topicId || name || parentId) {
     throw new Error('Review requires empty topicId, name and parentId.');
   }
@@ -44,6 +45,7 @@ function checkTopic(kind, {topicId, name, parentId}, candidates) {
 
 function searchWords(value) {
   return value.normalize('NFKC').toLowerCase().replace(/\bgolang\b/gu, 'go').replace(/\bjs\b/gu, 'javascript')
+    .replace(/\bc\+\+/gu,'cplusplus').replace(/\bc#/gu,'csharp').replace(/\bf#/gu,'fsharp').replace(/(?<![\p{L}\p{N}])\.net\b/gu,'dotnet')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
 }
 

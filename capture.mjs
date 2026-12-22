@@ -1,10 +1,11 @@
 import {topicPaths} from './topics.mjs';
-import {extensionApi} from './webextension.mjs';
+import {extensionApi,protectLocalStorage} from './webextension.mjs';
 import {element, mergeRecord, postLink, topicsFrom} from './catalog.mjs';
 
 import {readRenderedPosts, normalizePosts} from './x-reader.mjs';
 
 async function initialize() {
+  await protectLocalStorage();
   const status = document.querySelector('#status');
   const form = document.querySelector('#capture');
   const choices = document.querySelector('#choices');
@@ -88,5 +89,6 @@ async function initialize() {
 }
 
 if (typeof document !== 'undefined') initialize().catch(error => {
-  status.textContent = `Could not open capture. ${error.message}`;
+  const feedback=document.querySelector('#status');
+  if(feedback)feedback.textContent = `Could not open capture. ${error.message}`;
 });

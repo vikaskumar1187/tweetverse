@@ -1,8 +1,8 @@
 import {createAiWorkspace} from './ai-ui.mjs';
-import {extensionApi} from './webextension.mjs';
-import {accountHandle, element, external, getAll, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
+import {extensionApi,protectLocalStorage} from './webextension.mjs';
+import {accountHandle, element, external, getCatalogueData, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
 
-import {changeRecord, datePredicate, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView} from './feed.mjs';
+import {changeRecord, datePredicate, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView, readStoredPost, readStoredAccount} from './feed.mjs';
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
 import {readPage, readVisiblePublicPosts, requestXAccess, safePostUrl, XSignInRequired} from './x-reader.mjs';
 
@@ -55,7 +55,9 @@ function selectOptions(control, label, values) {
 function action(label, callback) {
   const button = element('button', label, 'secondary');
   button.type = 'button';
-  button.addEventListener('click', () => callback().catch(report));
+  button.addEventListener('click', async () => {
+    try { await callback(); } catch(error) { report(error); }
+  });
   return button;
 }
 
@@ -136,13 +138,35 @@ function openReader(record) {
         const root = posts.find(post => post.id === record.id);
         if (!root) throw new Error('X did not display the original post.');
         const thread = threadPosts(posts, root);
-        await changeRecord(record.id, current => mergeRecord(current, root, thread, [], ''));
+        await changeRecord(record.id, current => mergeRecord(current, root, [root], [], ''));
         const current = (await extensionApi().storage.local.get(`post:${record.id}`))[`post:${record.id}`];
         if (dialog.open && content.dataset.id === record.id) {
+          if(!current)throw Error('This post is no longer in Tweetverse.');
           openReader(current);
-          content.append(element('p', thread.length > 1
-            ? 'Showing visible later posts by the same author. Open X for the full conversation.'
-            : root.truncated ? 'X is still showing an excerpt. Open the original for the rest.' : 'Latest post content loaded.', 'muted'));
+          const known=new Set(current.posts.map(post=>post.id));
+          const candidates=thread.filter(post=>!known.has(post.id));
+          content.append(element('p',root.truncated?'X is still showing an excerpt. Open the original for the rest.':'Latest post content loaded.','muted'));
+          if(candidates.length){
+            const suggestions=element('details');
+            suggestions.open=true;
+            suggestions.append(element('summary','Select visible continuations'));
+            suggestions.append(element('p','These later posts are by the same author. Select the ones that belong with this post.','muted'));
+            const selections=candidates.map(post=>{
+              const checkbox=element('input');checkbox.type='checkbox';
+              const label=element('label','','choice');
+              label.append(checkbox,element('span',post.text||'Saved link'),external('View on X ↗',post.url));
+              suggestions.append(label);
+              return {post,checkbox};
+            });
+            const add=action('Save selected continuations',async()=>{
+              const selected=selections.filter(item=>item.checkbox.checked).map(item=>item.post);
+              if(!selected.length)return;
+              await changeRecord(record.id,value=>mergeRecord(value,root,selected,[],''));
+              const updated=(await extensionApi().storage.local.get(`post:${record.id}`))[`post:${record.id}`];
+              if(updated&&dialog.open&&content.dataset.id===record.id)openReader(updated);
+            });
+            suggestions.append(add);content.append(suggestions);
+          }
         }
       } catch (error) {
         if (dialog.open && content.dataset.id === record.id) {
@@ -195,7 +219,7 @@ function renderTopicEditor(record) {
       const values = await storage.get([key, 'post-topics']);
       const current = values[key];
       if (!current) throw new Error('This post is no longer in Tweetverse.');
-      const topics = [...new Set([...current.topics.filter(topic => topic !== remove), ...(add ? [add] : [])])];
+      const topics = [...new Set([...(current.topics??[]).filter(topic => topic !== remove), ...(add ? [add] : [])])];
       openTopicEditor = record.id;
       const changes = {[key]: {...current, topics, note: noteValue ?? current.note}};
       if (add || remove) {
@@ -493,7 +517,7 @@ function renderCategories() {
     }), action('Delete branch', async () => {
       if (!window.confirm('Delete “' + category + '” and its descendants? Assignments will be removed.')) return;
       await navigator.locks.request('tweetverse-catalog', async () => {
-        await extensionApi().storage.local.set(categoryChange(await getAll(), category, '', kind));
+        await extensionApi().storage.local.set(categoryChange(await getCatalogueData(), category, '', kind));
       });
       resetCategoryForm();
       renderCategories();
@@ -539,7 +563,7 @@ $('#category-form').addEventListener('submit', async event => {
   try {
     const destination = childPath(parent, name);
     await navigator.locks.request('tweetverse-catalog', async () => {
-      const entries = await getAll();
+      const entries = await getCatalogueData();
       const all = withParents([...(entries[tree] ?? []), ...Object.entries(entries)
         .filter(([key]) => key.startsWith(kind + ':')).flatMap(([, record]) => record.topics ?? [])]);
       if (parent && (!all.includes(parent) || (original && inTopic([parent], original)))) {
@@ -555,6 +579,7 @@ $('#category-form').addEventListener('submit', async event => {
       await extensionApi().storage.local.set(changes);
     });
     resetCategoryForm();
+    renderCategories();
     status.textContent = original ? 'Changes saved.' : 'Added.';
   } catch (error) {
     status.textContent = error.message;
@@ -566,11 +591,11 @@ $('#category-form').addEventListener('submit', async event => {
 let refreshVersion = 0;
 async function refresh() {
   const version = ++refreshVersion;
-  const entries = Object.entries(await getAll());
+  const entries = Object.entries(await getCatalogueData());
   if (version !== refreshVersion) return;
-  records = entries.filter(([key]) => key.startsWith('post:')).map(([, value]) => value)
+  records = entries.filter(([key]) => key.startsWith('post:')).map(([key, value]) => readStoredPost(key,value)).filter(Boolean)
     .sort(sortNewest);
-  people = entries.filter(([key]) => key.startsWith('person:')).map(([, value]) => value)
+  people = entries.filter(([key]) => key.startsWith('person:')).map(([, value]) => readStoredAccount(value)).filter(Boolean)
     .sort((a, b) => a.handle.localeCompare(b.handle));
   const settings = Object.fromEntries(entries);
   refreshTimes = settings['ui:refresh-times'] ?? {};
@@ -586,7 +611,7 @@ async function refresh() {
     const details = element('div');
     details.append(external(`@${person.handle}`, `https://x.com/${person.handle}`));
     if (person.topics.length) details.append(element('p', person.topics.join(', '), 'muted'));
-    const button = action('Remove', () => remove(`person:${person.handle}`));
+    const button = action('Remove', () => navigator.locks.request('tweetverse-catalog',()=>remove(`person:${person.handle}`)));
     button.setAttribute('aria-label', `Remove @${person.handle}`);
     const edit = action('Edit', async () => {
       useAccount(person.handle);
@@ -908,14 +933,14 @@ $('#export').addEventListener('click', () => {
 extensionApi().storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && Object.keys(changes).some(key => !key.startsWith('draft:') && !key.startsWith('ai:'))) refresh().catch(report);
 });
-navigator.locks.request('tweetverse-catalog', async () => {
+protectLocalStorage().then(()=>navigator.locks.request('tweetverse-catalog', async () => {
   const values = await extensionApi().storage.local.get([
     'categories', 'ui:starter-accounts-v2', 'ui:starter-account-added',
     'person:karpathy', 'person:alexxubyte', 'person:arpit_bhayani', 'person:golang'
   ]);
   const changes = starterAccountUpdates(values);
   if (Object.keys(changes).length) await extensionApi().storage.local.set(changes);
-}).then(refresh).catch(report);
+})).then(refresh).catch(report);
 
 const seriesSelection = new Map();
 const includedReplies = new Set();
@@ -959,6 +984,7 @@ function renderSeriesSelection() {
     down.disabled = index === records.length - 1;
     actions.append(up, down, action('Remove', async () => {
       seriesSelection.delete(record.id);
+      for(const key of includedReplies)if(key.startsWith(record.id+':'))includedReplies.delete(key);
       draftDirty = true;
       renderSeriesSelection();
     }));

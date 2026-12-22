@@ -8,8 +8,10 @@ export function readRenderedPosts(inspect = false) {
   const posts = articles.map(article => {
     const own = node => node.closest(articleSelector) === article;
     const timestamp = [...article.querySelectorAll('time')].find(own);
-    const body = [...article.querySelectorAll('[data-testid="tweetText"], [lang]')].find(node =>
-      own(node) && !node.closest('[data-testid="quoteTweet"], [role="link"]') && node.textContent?.trim());
+    const body = [...article.querySelectorAll('[data-testid="tweetText"], [lang]')].find(node => {
+      const quote=node.closest('[data-testid="quoteTweet"]');
+      return own(node) && !quote && node.textContent?.trim();
+    });
     const images = body?.querySelectorAll('img[alt]') ?? [];
     const copy = body?.cloneNode(true);
     copy?.querySelectorAll('img[alt]').forEach((image, index) => image.replaceWith(images[index].alt));
@@ -64,12 +66,14 @@ export function safePostUrl(value, media = false) {
 
 export function normalizePosts(rendered) {
   const posts = new Map();
-  for (const item of rendered) {
+  for (const item of Array.isArray(rendered)?rendered:[]) {
+    if(!item||typeof item!=='object')continue;
     const link = postLink(item.url ?? '');
     if (!link) continue;
     // X post IDs carry a millisecond timestamp when the page omits a time element.
     const idTime = /^\d{17,19}$/.test(link.id) ? new Date(Number(BigInt(link.id) >> 22n) + 1288834974657) : null;
-    const post = {...link, text: item.text, date: item.date || idTime?.toISOString() || ''};
+    const post = {...link, text: typeof item.text==='string'?item.text:'',
+      date: typeof item.date==='string'&&Number.isFinite(Date.parse(item.date))?item.date:idTime?.toISOString()||''};
     const links = Array.isArray(item.links) ? item.links.flatMap(entry => {
       const url = safePostUrl(entry?.url);
       return url ? [{url, label: String(entry.label ?? '').slice(0, 300)}] : [];

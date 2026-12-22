@@ -9,8 +9,8 @@ export function validSecret(value) {
   return validCredential(value);
 }
 
-export function parseImport(text, filename) {
-  if (text.length > 256 * 1024) throw new Error('Choose a configuration smaller than 256 KB.');
+export function parseImport(text, filename, {maxBytes=256*1024,maxTargets=100}={}) {
+  if (new TextEncoder().encode(text).length>maxBytes) throw new Error('Configuration exceeds the supported size.');
   let data;
   if (/\.env(?:\.[^/]+)?$/i.test(filename) || filename === '.env') {
     const values = new Map();
@@ -32,7 +32,7 @@ export function parseImport(text, filename) {
         .map(([provider,name])=>({provider,model:providers[provider].model,displayName:providers[provider].name,apiKey:keys[name]}))};
     }
   }
-  if (!Array.isArray(data?.targets) || !data.targets.length || data.targets.length > 100) throw new Error('Import 1–100 model targets.');
+  if (!Array.isArray(data?.targets) || !data.targets.length || data.targets.length > maxTargets) throw new Error('Import 1–'+maxTargets+' model targets.');
   const ids = new Set();
   const identities = new Set();
   const targets = [];
@@ -58,7 +58,8 @@ export function parseImport(text, filename) {
   }
   const defaultId = data.defaultId ?? data.default;
   if (defaultId !== undefined && !ids.has(defaultId)) throw new Error('The default target is not in this import.');
-  return {targets, keys, defaultId, autoTag: typeof data.autoTag === 'boolean' ? data.autoTag : undefined};
+  return {targets, keys, defaultId, autoTag: typeof data.autoTag === 'boolean' ? data.autoTag : undefined,
+    ...(typeof data.enabled==='boolean'?{enabled:data.enabled}:{})};
 }
 
 export function applyImport(config, credentials, imported, replace) {
@@ -78,4 +79,5 @@ export function applyImport(config, credentials, imported, replace) {
   }
   config.defaultId = imported.defaultId ?? (config.defaultId || config.targets[0]?.id || '');
   if (imported.autoTag !== undefined) config.autoTag = imported.autoTag;
+  if (imported.enabled !== undefined) config.enabled = imported.enabled;
 }

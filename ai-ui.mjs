@@ -1,14 +1,14 @@
 import {createRunTrace,downloadEvidence} from './ai-run-trace.mjs';
 import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
 import {openWorkspace,modelSession,recordRun,conversationFor,startConversation} from './ai-workspace-state.mjs';
-import {exportBackup, parseBackup, portableKey, scopeFor, exportEncryptedBackup, encryptedBackupEnvelope, decryptBackup} from './ai-backup.mjs';
+import {exportBackup, parseBackup, portableKey, scopeFor, exportEncryptedBackup, encryptedBackupEnvelope, decryptBackup, maxBackupFileBytes} from './ai-backup.mjs';
 import {readCatalogue, loadCatalogue} from './ai-catalog-cache.mjs';
 import {normalizeCredential, credentialFor, requireCredential} from './ai-credentials.mjs';
 import {modelMetadata, sortModels, capabilityNames} from './ai-model-rates.mjs';
 import {modelPresets} from './ai-models.mjs';
 import {createBenchmark} from './benchmark-ui.mjs';
 import {parseImport, applyImport, validSecret, environmentNames} from './ai-import.mjs';
-import {element as el} from './catalog.mjs';
+import {element as el,getCatalogueData} from './catalog.mjs';
 import {extensionApi} from './webextension.mjs';
 import {childPath, withParents} from './topics.mjs';
 import {configKey, credentialsKey, providers, targetOrigin, validateTarget} from './ai-config.mjs';
@@ -61,17 +61,23 @@ async function load() {
   return {config: saved[configKey] ?? {version: 1, defaultId: '', targets: []}, keys: saved[credentialsKey] ?? {}};
 }
 
-function save(update) {
+function save(update,catalogueUpdate) {
   return navigator.locks.request('tweetverse-ai-config', async () => {
     const {config, keys} = await load();
     update(config, keys);
-    await storage.set({[configKey]: config, [credentialsKey]: keys});
+    const changes={[configKey]:config,[credentialsKey]:keys};
+    if(catalogueUpdate)return navigator.locks.request('tweetverse-ai-catalogue',async()=>{
+      const existing=(await storage.get(portableKey))[portableKey]??{};
+      changes[portableKey]=catalogueUpdate(existing);
+      await storage.set(changes);
+    });
+    await storage.set(changes);
   });
 }
 
 function changeTopic(recordId, path, {parent, undo, signal, replace} = {}) {
   return navigator.locks.request('tweetverse-catalog', async () => {
-    const data = await storage.get(null);
+    const data = await getCatalogueData(storage);
     signal?.throwIfAborted();
     const key = 'post:' + recordId;
     const record = data[key];
@@ -107,6 +113,7 @@ export function createAiWorkspace(getPaths) {
   const benchmark = createBenchmark({...benchmarkPanel, load, api, button, field, status});
   let settingsVersion = 0;
   let active;
+  let opening=false;
   analyzer.dialog.addEventListener('close', () => {
     if (!analyzer.dialog.open) active?.abort();
   });
@@ -158,18 +165,22 @@ export function createAiWorkspace(getPaths) {
     importPassword.autocomplete='new-password';
     const passwordField=field('Backup password (encrypted files only)',importPassword);
     passwordField.hidden=true;
+    let importVersion=0;
     async function previewImport() {
+      const request=++importVersion;
       importPreview.replaceChildren();
       importStatus.textContent = '';
       const chosen = file.files?.[0];
       if (!chosen) return;
       try {
-        if(chosen.size>5*1024*1024)throw Error('Backup must be under 5 MB.');
+        if(chosen.size>maxBackupFileBytes)throw Error('Backup must be under 6 MB.');
         const text=await chosen.text();
+        if(request!==importVersion)return;
         const encrypted=encryptedBackupEnvelope(text);
         passwordField.hidden=!encrypted;
         if(encrypted&&!importPassword.value){importStatus.textContent='Enter the backup password and choose Unlock & preview.';return;}
         const backup=encrypted?await decryptBackup(encrypted,importPassword.value):parseBackup(text);
+        if(request!==importVersion||version!==settingsVersion||!dialog.open)return;
         importPassword.value='';
         const imported=backup?.config??parseImport(text,chosen.name);
         const list = el('ul');
@@ -197,14 +208,12 @@ export function createAiWorkspace(getPaths) {
           control.disabled = true;
           try {
             if (mode.value === 'replace' && !window.confirm('Replace all configured models and their stored keys?')) return;
-            if(imported.targets.length||backup?.bridgeToken)await save((current,credentials)=>{
-              if(imported.targets.length)applyImport(current,credentials,imported,mode.value==='replace');
+            const replace=mode.value==='replace';
+            if(request!==importVersion||version!==settingsVersion||!dialog.open)return;
+            await save((current,credentials)=>{
+              applyImport(current,credentials,imported,replace);
               if(backup?.bridgeToken)credentials['bridge-token']=backup.bridgeToken;
-            });
-            if(backup)await navigator.locks.request('tweetverse-ai-catalogue',async()=>{
-              const existing=(await storage.get(portableKey))[portableKey]??{};
-              await storage.set({[portableKey]:{...existing,...backup.catalogues}});
-            });
+            },backup?existing=>replace?backup.catalogues:{...existing,...backup.catalogues}:undefined);
             file.value = '';
             importPreview.replaceChildren();
             await settings(imported.defaultId ?? imported.targets[0]?.id);
@@ -213,9 +222,9 @@ export function createAiWorkspace(getPaths) {
         }, true);
         if(backup)importPreview.append(el('p',Object.keys(backup.catalogues).length+' saved provider catalogues. '+(backup.encrypted?'Encrypted credentials will be restored.':'Credentials must be entered again.'),'muted'));
         importPreview.append(list, field('Import mode', mode), confirm, button('Cancel import', () => {
-          file.value = ''; importPreview.replaceChildren();
+          importVersion++;file.value = ''; importPreview.replaceChildren();
         }));
-      } catch (error) { importStatus.textContent = error.message; importPassword.value=''; }
+      } catch (error) { if(request===importVersion){importStatus.textContent = error.message; importPassword.value='';} }
     }
     file.addEventListener('change',()=>{importPassword.value='';previewImport();});
     importer.append(el('p', 'Load JSON or .env from this computer. Credentials are masked and stored locally.', 'muted'), file, passwordField, button('Unlock & preview',previewImport), importPreview, importStatus);
@@ -305,6 +314,7 @@ export function createAiWorkspace(getPaths) {
     let availableModels = [];
     let catalogLive = false;
     let discoveryVersion = 0;
+    let modelExplicit=Boolean(selected);
     const benchmarks = (await storage.get('ai:benchmark-results'))['ai:benchmark-results'] ?? [];
     if(version!==settingsVersion||!dialog.open)return;
     const dollars = value=>Number.isFinite(value)?'$'+value.toLocaleString('en-US',{maximumFractionDigits:6}):'Unknown';
@@ -361,8 +371,8 @@ export function createAiWorkspace(getPaths) {
     }
     modelSearch.addEventListener('input',()=>renderCatalog());
     order.addEventListener('change',()=>renderCatalog());
-    model.addEventListener('input',showModelDetails);
-    modelChoice.addEventListener('change',chooseModel);
+    model.addEventListener('input',()=>{modelExplicit=true;showModelDetails();});
+    modelChoice.addEventListener('change',()=>{modelExplicit=true;chooseModel();});
     if(!selected)name.value=providers[provider.value].name;
     populateModels(modelPresets[provider.value]);
     catalog.append(field('Search model catalogue',modelSearch),field('Sort models by',order),
@@ -415,6 +425,7 @@ export function createAiWorkspace(getPaths) {
     }
     provider.addEventListener('change', () => {
       discoveryVersion++;
+      modelExplicit=false;
       discover.disabled=false;
       discover.textContent='Connect & load models';
       key.value = '';
@@ -424,7 +435,11 @@ export function createAiWorkspace(getPaths) {
       populateModels(modelPresets[provider.value]);
       updateProvider();
     });
-    reuseKey.addEventListener('change', () => {key.required=provider.value!=='ollama' && credentialSource.value!=='environment' && !currentCredential();});
+    reuseKey.addEventListener('change', () => {
+      discoveryVersion++;discover.disabled=false;
+      key.required=provider.value!=='ollama' && credentialSource.value!=='environment' && !currentCredential();
+      if(currentCredential())discoverModels(false);
+    });
     credentialSource.addEventListener('change', () => { discoveryVersion++; discover.disabled=false; key.value = ''; updateProvider(); populateModels(modelPresets[provider.value]); });
     updateProvider();
     const feedback = status();
@@ -459,7 +474,7 @@ export function createAiWorkspace(getPaths) {
         if(!models.length)throw Error('No compatible models returned. Choose another provider or enter a custom model ID.');
         modelSearch.value='';
         populateModels(models,model.value,true);
-        if(!models.some(item=>item.id===model.value)){
+        if(!modelExplicit&&!models.some(item=>item.id===model.value)){
           modelChoice.value=sortModels(availableModels,'cost-asc')[0].id;
           chooseModel();
         }
@@ -471,6 +486,7 @@ export function createAiWorkspace(getPaths) {
     }
     const discover=button('Connect & load models',()=>discoverModels(true),true);
     const refreshCatalogue=button('Refresh from provider',()=>discoverModels(true,true));
+    key.addEventListener('input',()=>{discoveryVersion++;discover.disabled=false;});
     key.addEventListener('change',()=>{ if(currentCredential()) discoverModels(false); });
     if(selected && (currentCredential()||provider.value==='ollama')) queueMicrotask(()=>discoverModels(false));
     else if(selected)queueMicrotask(async()=>{
@@ -519,20 +535,21 @@ export function createAiWorkspace(getPaths) {
       submit.disabled=true;
       test.disabled=true;
       discover.disabled=true;
+      discoveryVersion++;
       try{
         const target=targetDraft();
         const credential=requireCredential(target,currentCredential());
         const makeDefault=defaultModel.checked;
+        const explicit=modelExplicit;
         await grant(target);
         const entry=await loadCatalogue(storage,target,credential);
-        if(!entry.models.some(item=>item.id===target.model) && modelChoice.value!=='__custom__'){
-          populateModels(entry.models,model.value,true);
-          modelChoice.value=sortModels(availableModels,'cost-asc')[0].id;
-          chooseModel();
-          target.model=model.value;
-          target.displayName=name.value;
+        if(!entry.models.some(item=>item.id===target.model) && !explicit){
+          const fallback=sortModels(entry.models.map(item=>modelMetadata(target.provider,item)),'cost-asc')[0];
+          target.model=fallback.id;
+          target.displayName=fallback.name?.slice(0,80)??fallback.id.slice(0,80);
         }
         await verifyDraft(target,credential,true);
+        if(version!==settingsVersion||!dialog.open)return;
         await persistTarget(target,credential,makeDefault);
         key.value='';
         await settings(target.id);
@@ -607,8 +624,10 @@ export function createAiWorkspace(getPaths) {
   }
 
   async function open(record, tweet, initialMode = 'analysis') {
+    if(analyzer.dialog.open||opening||active)return;
+    opening=true;
+    try {
     const {config, keys} = await load();
-    if (analyzer.dialog.open) return;
     const defaultTarget = config.targets.find(target => target.id === config.defaultId) ?? config.targets[0];
     if (config.enabled === false || !defaultTarget) { showSettings(defaultTarget?.id); return; }
     const choices = await runtimeModels(storage, config, keys);
@@ -623,7 +642,9 @@ export function createAiWorkspace(getPaths) {
     menu.value = runtimeModelId(target);
     let onTargetChange=()=>{};
     menu.addEventListener('change', () => {
-      selectedOption = choices.find(option => runtimeModelId(option.target) === menu.value);
+      const option = choices.find(option => runtimeModelId(option.target) === menu.value);
+      if(!option)return;
+      selectedOption=option;
       target = selectedOption.target;
       onTargetChange();
     });
@@ -642,6 +663,25 @@ export function createAiWorkspace(getPaths) {
     const cacheKey = 'ai:workspace:' + record.id;
     const previous = (await storage.get(cacheKey))[cacheKey];
     let workspace=openWorkspace(previous,tweet);
+    let expectedRevision=previous?.revision;
+    let busy=false;
+    async function saveWorkspace(){
+      const revision=crypto.randomUUID();
+      await storage.set({[cacheKey]:{...workspace,revision}});
+      workspace.revision=expectedRevision=revision;
+    }
+    async function withWorkspaceLock(task){
+      if(busy)return;
+      busy=true;
+      try{
+        await navigator.locks.request('tweetverse-ai-workspace:'+record.id,async()=>{
+          if(!analyzer.dialog.open)return;
+          const current=(await storage.get(cacheKey))[cacheKey];
+          if(current?.revision!==expectedRevision)throw Error('This tweet’s AI history changed in another window. Close and reopen it.');
+          await task();
+        });
+      }catch(error){feedback.textContent=error.message;}finally{busy=false;}
+    }
     let session=modelSession(workspace,target);
     let chat=conversationFor(workspace,target);
     let mode = 'analysis';
@@ -653,7 +693,7 @@ export function createAiWorkspace(getPaths) {
     const composer = el('div', '', 'ai-composer');
     const related = el('details');
     related.append(el('summary', 'Add related tweets (optional)'));
-    const saved = await storage.get(null);
+    const saved = await getCatalogueData(storage);
     const recordTopics = record.topics ?? [];
     const relatedRecords = Object.entries(saved).filter(([id, item]) => id.startsWith('post:') && item.id !== record.id
       && item.topics?.some(path => recordTopics.some(current => path === current || path.startsWith(current + ' → ') || current.startsWith(path + ' → '))))
@@ -735,6 +775,7 @@ export function createAiWorkspace(getPaths) {
         if (item.kind === 'new') choices.push({path: childPath(item.parentId, item.name), parent: item.parentId});
       }
       topic.replaceChildren(el('h3', 'Suggested topics'));
+      if(resolution.reason)topic.append(el('p',resolution.reason,'muted'));
       const unique = [];
       for (const choice of choices) {
         const match = equivalentTopics(getPaths(), choice.path);
@@ -743,7 +784,7 @@ export function createAiWorkspace(getPaths) {
       }
       unique.forEach((choice, index) => {
         const row = el('div', '', 'ai-topic-choice');
-        row.append(el('span', (index === 0 ? 'Recommended · ' : '') + choice.path),
+        row.append(el('span', (index === 0 && resolution.decision!=='review' ? 'Recommended · ' : '') + choice.path),
           button(choice.parent !== undefined ? 'Create & apply' : 'Accept', () => apply(choice.path, {parent: choice.parent})));
         topic.append(row);
       });
@@ -825,7 +866,7 @@ export function createAiWorkspace(getPaths) {
           for(const point of answer.keyPoints??[])detail.append(el('p','• '+point));
           if(answer.practicalRelevance)detail.append(el('p',answer.practicalRelevance));
           const resolution=entry.outcome.resolution;
-          const path=resolution.decision==='create'?childPath(resolution.parentId,resolution.name):resolution.topicId??resolution.decision;
+          const path=resolution.decision==='create'?childPath(resolution.parentId,resolution.name):resolution.topicId||resolution.decision;
           detail.append(el('p','Topic · '+path));
         }
         historyBody.append(detail);
@@ -853,7 +894,7 @@ export function createAiWorkspace(getPaths) {
     }
     onTargetChange=refreshSession;
     renderRunHistory();
-    const run = button('Analyze', async () => {
+    const run = button('Analyze', () => withWorkspaceLock(async () => {
       const requestMode = mode;
       const asked = question.value.trim();
       if (requestMode === 'chat' && !asked) { feedback.textContent = 'Enter a question about this tweet.'; question.focus(); return; }
@@ -949,13 +990,14 @@ export function createAiWorkspace(getPaths) {
           recordRun(workspace,selected,{mode:requestMode,question:requestMode==='chat'?asked:undefined,outcome:completedOutcome,
             error:runError??completedOutcome?.resolutionError,totalMs:measurement.totalMs,firstMs:firstOutput,
             calls:calls.length,attempts:calls.length,valid:calls.filter(call=>call.valid).length,inputTokens:usage.input,outputTokens:usage.output,cost:usage.cost,usageComplete:usage.complete,trace:calls});
-          try{await storage.set({[cacheKey]:workspace});renderRunHistory();}catch{feedback.textContent+=' · Could not save local AI history.';}
+          try{await saveWorkspace();}catch{feedback.textContent+=' · Could not save local AI history.';}
+          renderRunHistory();
         }
         preview.hidden = cancel.hidden = true;
         run.disabled = auto.disabled = menu.disabled = false;
         if (active === controller) active = undefined;
       }
-    }, true);
+    }), true);
     const toolbar = el('div', '', 'ai-actions');
     const tabs = el('div', '', 'ai-actions ai-workspace-tabs');
     const labels = {analysis: 'Analyze', chat: 'Chat', topic: 'Suggest topic'};
@@ -979,35 +1021,35 @@ export function createAiWorkspace(getPaths) {
     if (session.outcome) showTopics(session.outcome);
     setMode(initialMode);
     const freshTopic=button('Regenerate topic', () => {
-      if (run.disabled) return;
+      if (run.disabled||busy) return;
       if (mode !== 'topic') return;
       delete session.outcome;
       run.click();
     });
     const chatActions=el('details','','ai-chat-actions');
-    chatActions.append(el('summary','Conversation options'),button('Start fresh chat',async()=>{
+    chatActions.append(el('summary','Conversation options'),button('Start fresh chat',()=>withWorkspaceLock(async()=>{
       if(run.disabled||!window.confirm('Start a fresh conversation using only the tweet? Previous measurements will be kept.'))return;
       chat=startConversation(workspace);
       question.value='';
-      await storage.set({[cacheKey]:workspace});
+      await saveWorkspace();
       setMode('chat');
       updateActions();
-    }),button('Chat from selected analysis',async()=>{
+    })),button('Chat from selected analysis',()=>withWorkspaceLock(async()=>{
       if(run.disabled||!session.analysis)return;
       if(chat.history.length&&!window.confirm('Start a new conversation from this analysis? Previous measurements will be kept.'))return;
       chat=startConversation(workspace,session.analysis);
       if(session.outcome?.analysis===session.analysis)chat.outcome=session.outcome;
       question.value='';
-      await storage.set({[cacheKey]:workspace});
+      await saveWorkspace();
       setMode('chat');
       updateActions();
-    }),button('Clear this tweet’s AI history',async()=>{
+    })),button('Clear this tweet’s AI history',()=>withWorkspaceLock(async()=>{
       if(run.disabled||!window.confirm('Clear saved AI results and chats for this tweet across all models?'))return;
       workspace=openWorkspace(null,tweet);
       chat=conversationFor(workspace,target);
-      await storage.set({[cacheKey]:workspace});
+      await saveWorkspace();
       refreshSession();renderRunHistory();
-    }));
+    })));
     toolbar.append(modelPicker,toggle,run,cancel,freshTopic,chatActions);
     function updateActions(){freshTopic.hidden=mode!=='topic';}
     for(const tab of tabs.children)tab.addEventListener('click',updateActions);
@@ -1016,6 +1058,7 @@ export function createAiWorkspace(getPaths) {
       el('small', 'Analyze sends this tweet and relevant topic paths to your selected provider.', 'muted'),
       feedback, metrics, preview, result, conversation, composer, topic, applied, historyPanel);
     analyzer.dialog.showModal();
+    } finally {opening=false;}
   }
   return {settings: showSettings, open, benchmark: () => benchmark().catch(error => { benchmarkPanel.body.replaceChildren(el('p', error.message)); if (!benchmarkPanel.dialog.open) benchmarkPanel.dialog.showModal(); })};
 }

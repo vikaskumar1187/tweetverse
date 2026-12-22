@@ -1,5 +1,5 @@
 import {extensionApi} from './webextension.mjs';
-import {postLink} from './catalog.mjs';
+import {postLink,storageSnapshot} from './catalog.mjs';
 
 export function makeSeries(title, days, posts, introduction = '') {
   const name = String(title ?? '').trim();
@@ -41,7 +41,7 @@ export function seriesMarkdown(series) {
 const draftPrefix = 'draft:';
 
 export async function listLocalDrafts(storage = extensionApi().storage.local) {
-  return Object.entries(await storage.get(null))
+  return Object.entries(await storageSnapshot(storage,key=>key.startsWith(draftPrefix)))
     .filter(([key]) => key.startsWith(draftPrefix))
     .map(([, draft]) => draft)
     .sort((left, right) => right.updated.localeCompare(left.updated));
