@@ -348,3 +348,62 @@ test('older pinned or out-of-order posts do not prevent discovering recent posts
   assert.equal(reads, 5);
   assert.deepEqual(result.map(item => item.id), ['4']);
 });
+
+test('feed preserves dates and media through partial refresh and handles invalid rendered rows',()=>{
+  const root=post('1');
+  const image={url:'https://pbs.twimg.com/media/example.jpg',alt:'Image',video:false};
+  const [merged]=normalizePosts([null,{url:root.url,text:root.text,date:root.date,media:[image]},
+    {url:root.url,text:null,date:'not a date'}, {url:'https://example.com/',text:'ignored'}]);
+  assert.equal(merged.text,root.text);
+  assert.equal(merged.date,root.date);
+  assert.deepEqual(merged.media,[image]);
+  assert.deepEqual(normalizePosts(null),[]);
+  assert.deepEqual(threadPosts([{...root,date:undefined}],{...root,date:undefined}).map(x=>x.id),['1']);
+  assert.equal(postLink('https://example:password@x.com/creator/status/1'),null);
+});
+
+test('duplicate IDs in one refresh are counted once and merge partial data',async t=>{
+  const db={};
+  const originalChrome=globalThis.chrome;
+  const originalNavigator=Object.getOwnPropertyDescriptor(globalThis,'navigator');
+  globalThis.chrome={storage:{local:{get:async keys=>Object.fromEntries(keys.map(key=>[key,db[key]])),set:async changes=>Object.assign(db,changes)}}};
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{locks:{request:async (_name,fn)=>fn()}}});
+  t.after(()=>{if(originalChrome)globalThis.chrome=originalChrome;else delete globalThis.chrome;if(originalNavigator)Object.defineProperty(globalThis,'navigator',originalNavigator);else delete globalThis.navigator;});
+  const root=post('1');
+  assert.equal(await ingest([root,{...root,text:'',date:''}],{kind:'profile',handle:root.handle}),1);
+  assert.equal(db['post:1'].posts[0].text,root.text);
+  assert.equal(db['post:1'].posts[0].date,root.date);
+});
+
+test('legacy records with missing metadata remain readable and invalid records are isolated',async()=>{
+  const {readStoredPost,readStoredAccount}=await import('../feed.mjs');
+  const legacy=readStoredPost('post:1',{handle:'Creator',text:'Older post',posts:[{id:'2',handle:'Creator',text:'Older reply'}]});
+  assert.equal(legacy.handle,'creator');
+  assert.deepEqual(legacy.posts.map(item=>item.id),['1','2']);
+  assert.equal(legacy.posts[0].text,'Older post');
+  assert.deepEqual(legacy.topics,[]);
+  assert.equal(readStoredPost('post:1',null),null);
+  assert.equal(readStoredAccount({handle:'@Creator'}).handle,'creator');
+});
+
+test('capture initialization reports a browser API failure without an unhandled rejection',async t=>{
+  const oldChrome=globalThis.chrome;
+  const oldDocument=globalThis.document;
+  const feedback={textContent:''};
+  globalThis.chrome={tabs:{query:async()=>{throw Error('Test tab unavailable');}}};
+  globalThis.document={querySelector:()=>feedback};
+  t.after(()=>{if(oldChrome)globalThis.chrome=oldChrome;else delete globalThis.chrome;if(oldDocument)globalThis.document=oldDocument;else delete globalThis.document;});
+  await import('../capture.mjs');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(feedback.textContent,/Could not open capture.*Test tab unavailable/);
+});
+
+test('catalogue snapshots exclude AI credentials and history when listing stored keys is supported',async()=>{
+  const {getCatalogueData}=await import('../catalog.mjs');
+  const values={'post:1':{id:'1'},'person:creator':{handle:'creator'},'ai:credentials':{test:'private'},'ai:benchmark-results':[], 'post-topics':['go']};
+  const filtered=await getCatalogueData({
+    getKeys:async()=>Object.keys(values),
+    get:async keys=>{assert.ok(keys.every(key=>!key.startsWith('ai:')));return Object.fromEntries(keys.map(key=>[key,values[key]]));}
+  });
+  assert.deepEqual(Object.keys(filtered),['post:1','person:creator','post-topics']);
+});

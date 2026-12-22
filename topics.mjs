@@ -1,7 +1,7 @@
 import {dispositionOf} from './feed.mjs';
 
 function normalize(value = '') {
-  return value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
+  return String(value??'').normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim();
 }
 
 export function findTopicRecords(records, query, kind = '', topic = '') {
@@ -48,10 +48,11 @@ export function matchingCategory(query, categories) {
 }
 
 export function childPath(parent, name) {
-  if (!name.trim() || /[,→>/]/u.test(name)) {
+  const normalizedName=name.normalize('NFKC');
+  if (!normalizedName.trim() || /[,→>/\u0000-\u001f]/u.test(normalizedName)) {
     throw new Error('Enter a single name without commas or path separators.');
   }
-  return topicPaths([parent ? `${parent} → ${name}` : name])[0];
+  return topicPaths([parent ? `${parent} → ${normalizedName}` : normalizedName])[0];
 }
 
 export function inTopic(labels, topic) {
@@ -59,7 +60,7 @@ export function inTopic(labels, topic) {
 }
 
 export function withParents(labels) {
-  return [...new Set(labels.flatMap(label => {
+  return [...new Set(labels.filter(label=>typeof label==='string'&&label.trim()).flatMap(label => {
     const parts = label.split(' → ');
     return parts.map((_, index) => parts.slice(0, index + 1).join(' → '));
   }))].sort((left, right) => left.localeCompare(right));

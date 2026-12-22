@@ -1,4 +1,4 @@
-# Tweetverse 1.22.1
+# Tweetverse 1.23.0
 
 A Chrome reading feed for useful posts and threads from the people you follow.
 
@@ -209,3 +209,7 @@ Compare models runs the same six baseline fixtures on two model IDs, regardless 
 ### 1.22.1 — Benchmark reliability
 
 The CLI validates the configuration and reserves a new output directory before any model request. Transport and validation failures produce a nonzero exit status with saved evidence. The regression suite exercises same-provider and mixed-provider CLI runs, all four provider adapters, all three modes, separate keys, output collisions, authentication failures and the browser benchmark workflow with simulated responses.
+
+### 1.23.0 — Workflow reliability and local data integrity
+
+Improves partial-post refresh, legacy records, duplicate handling, explicit selection of visible continuations, topic name validation and correction, concurrent AI and benchmark writes, custom model selection, backup restoration and provider error handling. Local storage uses unlimitedStorage for growing collections and benchmark evidence, and Chrome restricts extension storage to trusted extension contexts. Provider-side availability and X rendering still determine live coverage. Automated browser-API simulations exercise automatic topic reuse, undo and confirmed nested topic creation.

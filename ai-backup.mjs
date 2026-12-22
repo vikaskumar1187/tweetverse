@@ -4,6 +4,9 @@ import {credentialFor} from './ai-credentials.mjs';
 import {readCatalogue} from './ai-catalog-cache.mjs';
 
 export const portableKey='ai:portable-catalogues';
+export const maxBackupFileBytes=6*1024*1024;
+const maxPlaintextBytes=4*1024*1024-16;
+const maxTargets=1000;
 export const scopeFor=target=>JSON.stringify([target.provider,targetOrigin(target)]);
 
 function safeCatalogue(entry) {
@@ -19,11 +22,18 @@ function safeCatalogue(entry) {
 
 export async function exportBackup(storage,config,keys){
   const saved=(await storage.get(portableKey))[portableKey]??{};
-  const catalogues={...saved};
+  const catalogues={};
+  function addCatalogue(scope,entry){
+    const incoming=safeCatalogue(entry);
+    const previous=catalogues[scope];
+    if(!previous){catalogues[scope]=incoming;return;}
+    const [older,newer]=previous.savedAt<=incoming.savedAt?[previous,incoming]:[incoming,previous];
+    catalogues[scope]=safeCatalogue({savedAt:newer.savedAt,models:[...new Map([...older.models,...newer.models].map(model=>[model.id,model])).values()]});
+  }
+  for(const [scope,entry] of Object.entries(saved))addCatalogue(scope,entry);
   const cache=(await storage.get('ai:model-catalogues'))['ai:model-catalogues']??{};
   for(const entry of Object.values(cache)){
-    if(typeof entry.scope==='string'&&(!catalogues[entry.scope]||entry.savedAt>catalogues[entry.scope].savedAt))
-      catalogues[entry.scope]=safeCatalogue(entry);
+    if(typeof entry.scope==='string')addCatalogue(entry.scope,entry);
   }
   const targets=config.targets.map(target=>{
     const result=validateTarget(target);
@@ -34,18 +44,20 @@ export async function exportBackup(storage,config,keys){
     const credential=credentialFor(target,keys);
     if(!credential&&target.provider!=='ollama')continue;
     const entry=await readCatalogue(storage,target,credential);
-    if(entry)catalogues[scopeFor(target)]=safeCatalogue(entry);
+    if(entry)addCatalogue(scopeFor(target),entry);
   }
-  return {format:'tweetverse-ai-backup',version:1,targets,defaultId:config.defaultId||undefined,autoTag:config.autoTag,
+  const backup={format:'tweetverse-ai-backup',version:1,targets,defaultId:config.defaultId||undefined,autoTag:config.autoTag,enabled:config.enabled,
     catalogues:Object.entries(catalogues).map(([scope,entry])=>({scope,...safeCatalogue(entry)}))};
+  if(targets.length>maxTargets||backup.catalogues.length>maxTargets||new TextEncoder().encode(JSON.stringify(backup,null,2)).length>maxBackupFileBytes)throw Error('Backup exceeds the supported export size. Remove unused model catalogues before exporting.');
+  return backup;
 }
 
 export function parseBackup(text){
   let raw;
   try{raw=JSON.parse(text);}catch{return null;}
   if(raw?.format!=='tweetverse-ai-backup')return null;
-  if(raw.version!==1||!Array.isArray(raw.catalogues)||raw.catalogues.length>100)throw Error('Unsupported backup format.');
-  const config=raw.targets?.length?parseImport(JSON.stringify({targets:raw.targets,defaultId:raw.defaultId,autoTag:raw.autoTag}),'backup.json'):{targets:[],keys:{}};
+  if(raw.version!==1||!Array.isArray(raw.targets)||raw.targets.length>maxTargets||!Array.isArray(raw.catalogues)||raw.catalogues.length>maxTargets)throw Error('Unsupported backup format.');
+  const config=raw.targets.length?parseImport(JSON.stringify({targets:raw.targets,defaultId:raw.defaultId,autoTag:raw.autoTag,enabled:raw.enabled}),'backup.json',{maxBytes:maxBackupFileBytes,maxTargets}):{targets:[],keys:{},autoTag:typeof raw.autoTag==='boolean'?raw.autoTag:undefined,enabled:typeof raw.enabled==='boolean'?raw.enabled:undefined};
   const catalogues={};
   for(const entry of raw.catalogues){
     let provider,origin;
@@ -79,10 +91,12 @@ export async function exportEncryptedBackup(storage,config,keys,password){
     if(secret)target.apiKey=secret;
   }
   if(typeof keys['bridge-token']==='string'&&keys['bridge-token'])backup.bridgeToken=keys['bridge-token'];
+  const plaintext=new TextEncoder().encode(JSON.stringify(backup));
+  if(plaintext.length>maxPlaintextBytes)throw Error('Encrypted backup exceeds the supported export size. Remove unused model catalogues before exporting.');
   const salt=crypto.getRandomValues(new Uint8Array(16));
   const iv=crypto.getRandomValues(new Uint8Array(12));
   const key=await passwordKey(password,salt,'encrypt');
-  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,new TextEncoder().encode(JSON.stringify(backup)));
+  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,plaintext);
   return {format:encryptedFormat,version:1,kdf:'PBKDF2-SHA256',iterations,cipher:'AES-256-GCM',salt:encode(salt),iv:encode(iv),ciphertext:encode(new Uint8Array(ciphertext))};
 }
 

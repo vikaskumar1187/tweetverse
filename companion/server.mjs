@@ -226,8 +226,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const path = process.env.TWEETVERSE_DB || fileURLToPath(new URL('./tweetverse.sqlite', import.meta.url));
   process.umask(0o077);
   const database = openDatabase(path);
-  createCompanion(createPublicReader(token, fetch, database), database, createAccountSearch(token),
-    createDiscovery((path, signal) => readX(token, fetch, path, signal)), {configured: Boolean(token)}).listen(43127, '127.0.0.1', () => {
+  const server=createCompanion(createPublicReader(token, fetch, database), database, createAccountSearch(token),
+    createDiscovery((path, signal) => readX(token, fetch, path, signal)), {configured: Boolean(token)});
+  server.on('error',error=>{
+    console.error(error.code==='EADDRINUSE'?'Tweetverse companion port 43127 is already in use. Stop the existing service before starting another.':'Tweetverse companion could not start. Check the local port and database configuration.');
+    database.close();process.exitCode=1;
+  });
+  server.listen(43127, '127.0.0.1', () => {
     console.log('Tweetverse is ready at 127.0.0.1:43127.');
     if (!token) console.log('Series drafts are available. Set X_APP_BEARER_TOKEN for live public refresh.');
   });

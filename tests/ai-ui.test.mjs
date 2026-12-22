@@ -31,24 +31,30 @@ test('AI settings and runtime model switching preserve shared chat and independe
   let config={'ai:config':{targets:[{id:'old',provider:'openai',model:'gpt-6-luna',displayName:'OpenAI'}],defaultId:'old'},'ai:credentials':{old:'wrong-key','bridge-token':'bridge-key'}};
   const requests=[];
   const modelCalls=[];
-  mock('chrome',{storage:{local:{get:async keys=>structuredClone(Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,config[key]]))),set:async changes=>{Object.assign(config,structuredClone(changes));}}},permissions:{contains:async()=>false,request:async request=>{requests.push(request);return true;}}});
+  let injectConcurrentBenchmark=false;
+  let topicMode='review';
+  mock('chrome',{storage:{local:{get:async keys=>structuredClone(keys==null?config:Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,config[key]]))),set:async changes=>{Object.assign(config,structuredClone(changes));}}},permissions:{contains:async()=>false,request:async request=>{requests.push(request);return true;}}});
   mock('fetch',async(url,options)=>{
     assert.ok(url==='https://api.openai.com/v1/chat/completions'||url==='https://api.openai.com/v1/models');
     assert.equal(options.headers.Authorization,'Bearer good-key');
     if(url.endsWith('/models'))return Response.json({data:[{id:'gpt-6-luna'},{id:'gpt-5.4-nano'}]});
     const request=JSON.parse(options.body);
+    if(injectConcurrentBenchmark){
+      injectConcurrentBenchmark=false;
+      config['ai:benchmark-results']=[{comparisonId:'other-window',target:{provider:'openai',model:'other'},cases:[]}];
+    }
     const stage=request.response_format.json_schema.name;
     let value={status:'ok'};
     if(stage!=='connection_test'){
       const input=JSON.parse(request.messages[0].content.split('\nInput: ')[1]);
       modelCalls.push({model:request.model,stage,input});
-      const topicSuggestions=[{kind:'review',topicId:'',name:'',parentId:''}];
-      value=stage==='analysis'?{summary:request.model+' insight',keyPoints:['Point'],practicalRelevance:'Relevant',topicSuggestions}:stage==='topic_resolution'?{decision:'review',topicId:'',name:'',parentId:'',reason:'Needs review'}:stage==='topic'?{topicSuggestions}:{answer:request.model+' answer',topicSuggestions};
+      const topicSuggestions=topicMode==='existing'?[{kind:'existing',topicId:'go → concurrency',name:'',parentId:''}]:topicMode==='new'?[{kind:'new',topicId:'',name:'channels',parentId:'go'}]:[{kind:'review',topicId:'',name:'',parentId:''}];
+      value=stage==='analysis'?{summary:request.model+' insight',keyPoints:['Point'],practicalRelevance:'Relevant',topicSuggestions}:stage==='topic_resolution'?(topicMode==='new'?{decision:'create',topicId:'',name:'channels',parentId:'go',reason:'Specific topic'}:{decision:'review',topicId:'',name:'',parentId:'',reason:'Needs review'}):stage==='topic'?{topicSuggestions}:{answer:request.model+' answer',topicSuggestions};
     }
     return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(value)}}]})+'\n\ndata: '+JSON.stringify({choices:[],usage:{prompt_tokens:10,completion_tokens:5}})+'\n\ndata: [DONE]\n\n');
   });
   const {createAiWorkspace}=await import('../ai-ui.mjs');
-  const workspace=createAiWorkspace(()=>[]);
+  const workspace=createAiWorkspace(()=>topicMode==='review'?[]:config['post-topics']);
   workspace.settings();
   await wait(()=>find(body,node=>node.textContent==='Test & save'));
   const dialog=find(body,node=>node.tagName==='dialog'&&node.open);
@@ -89,18 +95,44 @@ test('AI settings and runtime model switching preserve shared chat and independe
   assert.equal(config['ai:workspace:tweet'].conversation.history.length,2);
   assert.equal(config['ai:workspace:tweet'].runs[0].trace[0].usageSummary.input,10);
   assert.ok(config['ai:workspace:tweet'].runs[0].trace[0].prompt.includes('A sample tweet'));
+  const previousCalls=modelCalls.length;
+  config['ai:workspace:tweet']={...config['ai:workspace:tweet'],revision:'other-window-update'};
+  find(analyzer,node=>node.textContent==='Analyze tweet').click();
+  await wait(()=>find(analyzer,node=>node.textContent?.includes('AI history changed in another window')));
+  assert.equal(modelCalls.length,previousCalls);
   analyzer.close();
   await workspace.benchmark();
   const benchmark=find(body,node=>node.tagName==='dialog'&&node.open);
   const modelSelectors=children(benchmark).filter(node=>node.tagName==='select'&&node.children.some(option=>option.value?.includes('gpt-5.4-nano')));
   assert.equal(modelSelectors.length,2);
   modelSelectors[1].value=modelSelectors[1].children.find(option=>option.value.includes('gpt-5.4-nano')).value;
+  injectConcurrentBenchmark=true;
   find(benchmark,node=>node.textContent==='Run six tasks on both models').click();
-  await wait(()=>config['ai:benchmark-results']?.length===2&&config['ai:benchmark-results'].every(run=>run.cases.length===6));
-  const benchmarkRuns=config['ai:benchmark-results'];
+  await wait(()=>config['ai:benchmark-results']?.length===3&&config['ai:benchmark-results'].filter(run=>run.comparisonId!=='other-window').every(run=>run.cases.length===6));
+  assert.ok(config['ai:benchmark-results'].some(run=>run.comparisonId==='other-window'));
+  const benchmarkRuns=config['ai:benchmark-results'].filter(run=>run.comparisonId!=='other-window');
   assert.deepEqual(new Set(benchmarkRuns.map(run=>run.target.model)),new Set(['gpt-6-luna','gpt-5.4-nano']));
   assert.deepEqual(benchmarkRuns[0].cases.map(item=>item.fixture),benchmarkRuns[1].cases.map(item=>item.fixture));
   assert.ok(benchmarkRuns.every(run=>run.cases.every(item=>!item.error&&item.calls.every(call=>call.valid))));
   assert.ok(benchmarkRuns.every(run=>run.cases.every(item=>item.actual==='review')));
+  benchmark.close();
+  await wait(()=>!find(benchmark,node=>node.textContent==='Run six tasks on both models').disabled);
+  config['post-topics']=['go','go → concurrency'];
+  config['post:42']={id:'42',topics:[],posts:[{id:'42',text:'Go concurrency'}]};
+  topicMode='existing';
+  await workspace.open(config['post:42'],'Go concurrency');
+  const tagging=find(body,node=>node.tagName==='dialog'&&node.open);
+  find(tagging,node=>node.textContent==='Analyze tweet').click();
+  await wait(()=>config['post:42'].topics.includes('go → concurrency'));
+  await wait(()=>config['ai:workspace:42']?.runs.length===1);
+  find(tagging,node=>node.textContent==='Undo tag').click();
+  await wait(()=>config['post:42'].topics.length===0);
+  topicMode='new';
+  find(tagging,node=>node.textContent==='Analyze tweet').click();
+  await wait(()=>config['ai:workspace:42'].runs.length===2);
+  assert.deepEqual(config['post:42'].topics,[]);
+  find(tagging,node=>node.textContent==='Create & apply').click();
+  await wait(()=>config['post:42'].topics.includes('go → channels'));
+  assert.ok(config['post-topics'].includes('go → channels'));
 
 });

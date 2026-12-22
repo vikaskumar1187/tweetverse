@@ -52,3 +52,6 @@ export async function providerError(response, target, operation = 'request') {
   error.status=response.status;
   return error;
 }
+
+// These errors apply to the selected account or model; repeating the remaining fixtures wastes requests.
+export const stopBenchmarkAfter = error => [401,403,404,429].includes(error?.status);

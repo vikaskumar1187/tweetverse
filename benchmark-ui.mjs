@@ -1,3 +1,4 @@
+import {stopBenchmarkAfter} from './ai-errors.mjs';
 import {createRunTrace,validationCounts,downloadEvidence} from './ai-run-trace.mjs';
 import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
 import {cases, paths} from './benchmarks/session-2/fixtures.mjs';
@@ -30,9 +31,12 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
   const storage = api.storage.local;
   const key = 'ai:benchmark-results';
   let active;
+  let opening=false;
   dialog.addEventListener('close', () => active?.abort());
   return async function open() {
-    if (dialog.open || active) return;
+    if (dialog.open || active || opening) return;
+    opening=true;
+    try{
     const {config, keys} = await load();
     const usable = await runtimeModels(storage, config, keys);
     const selectors = [el('select'), el('select')];
@@ -45,11 +49,21 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
     const result = el('div');
     const preview = el('pre', '', 'ai-stream');
     preview.hidden = true;
-    let runs = (await storage.get(key))[key] ?? [];
+    const runs = (await storage.get(key))[key] ?? [];
+    const persisted=new WeakMap(runs.map(run=>[run,JSON.stringify(run)]));
     let pendingSave = Promise.resolve();
-    function persist() {
-      const snapshot = structuredClone(runs);
-      pendingSave = pendingSave.catch(() => {}).then(() => storage.set({[key]: snapshot}));
+    function persist(run) {
+      const snapshot=structuredClone(run);
+      pendingSave=pendingSave.catch(()=>{}).then(()=>navigator.locks.request('tweetverse-benchmark-results',async()=>{
+        const stored=(await storage.get(key))[key]??[];
+        const expected=persisted.get(run);
+        const index=expected===undefined?-1:stored.findIndex(item=>JSON.stringify(item)===expected);
+        if(expected!==undefined&&index===-1)throw Error('This benchmark changed elsewhere. Reopen Compare models before editing.');
+        if(index<0)stored.unshift(snapshot);
+        else stored[index]=snapshot;
+        await storage.set({[key]:stored});
+        persisted.set(run,JSON.stringify(snapshot));
+      }));
       return pendingSave;
     }
     const columns = ['Comparison','Model','Task success','First valid JSON','Final valid JSON','Median first output (ms)','Median total (ms)','Estimated cost','Input tokens','Output tokens','Attempts'];
@@ -81,7 +95,7 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
             el('p', item.analysis?.summary ?? item.analysis?.answer ?? (item.analysis?.topicSuggestions?'Topic suggestions validated':item.error??'No result')));
           for (const point of item.analysis?.keyPoints ?? []) card.append(el('p', '• ' + point));
           const evidence=el('details');
-          evidence.append(el('summary','Evidence · '+Math.round(item.totalMs)+' ms total · '+(item.firstMs==null?'No output':Math.round(item.firstMs)+' ms first output')+' · '+item.calls.length+' attempts'),
+          evidence.append(el('summary','Evidence · '+(item.totalMs==null?'No request':Math.round(item.totalMs)+' ms total')+' · '+(item.firstMs==null?'No output':Math.round(item.firstMs)+' ms first output')+' · '+item.calls.length+' attempts'),
             el('h4','Validated result'),el('pre',JSON.stringify(item.outcome??item.analysis??null,null,2),'ai-stream'));
           for(const call of item.calls){
             const attempt=el('details');
@@ -98,7 +112,7 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
           choice.disabled=Boolean(item.error);
           choice.addEventListener('change', async () => {
             item.grade = choice.value === '' ? null : choice.value === 'pass';
-            try { await persist(); render(); } catch { feedback.textContent = 'Could not save review.'; }
+            try { await persist(run); render(); } catch { feedback.textContent = 'Could not save review.'; }
           });
           card.append(field('Accuracy and topic decision', choice));
           details.append(card);
@@ -137,12 +151,14 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
           const record = {comparisonId,startedAt,target: {provider: target.provider, model: target.model}, mode, cases: [], plannedCases:cases.length, paths:[...paths], question:mode==='chat'?comparisonQuestion:undefined};
           runs.unshift(record);
           const credential = credentials[index];
+          let unavailable;
           for (const fixture of cases) {
             controller.signal.throwIfAborted();
             feedback.textContent = target.model + ' · ' + fixture.id;
             const item = {fixture, calls: [], grade: null};
             const trace=createRunTrace(target);
             try {
+              if(unavailable)throw Error('Skipped remaining tasks after provider failure: '+unavailable);
               const outcome = await analyzeTweet({target, key: credential, tweet: fixture.tweet, paths, mode, question:comparisonQuestion,
                 signal: controller.signal, onEvent(event) {
                   trace.event(event);
@@ -155,15 +171,15 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
               const resolution = outcome.resolution;
               item.actual = resolution.decision === 'create' ? [resolution.parentId,resolution.name.toLowerCase()].filter(Boolean).join(' → ') : resolution.topicId || resolution.decision;
               if (item.error) item.grade = false;
-            } catch(error) { item.error = error.message; item.grade = false; }
+            } catch(error) { item.error = error.message; item.grade = false; if(stopBenchmarkAfter(error))unavailable=error.message; }
             const measurement=trace.finish();
-            item.totalMs=measurement.totalMs;
+            item.totalMs=measurement.attempts.length?measurement.totalMs:null;
             item.firstMs=measurement.firstMs;
             item.calls=measurement.attempts;
             item.usage=measurement.usage;
             record.cases.push(item);
             record.usage=summarizeUsage(record.target,record.cases.flatMap(item=>item.calls.map(call=>call.usage)));
-            await persist();
+            await persist(record);
             render();
           }
         }
@@ -185,5 +201,6 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
     if (usable.length < 2) feedback.textContent = 'Load a provider model catalogue or configure two usable models in AI Providers first.';
     render();
     dialog.showModal();
+    }finally{opening=false;}
   };
 }

@@ -432,3 +432,44 @@ test('malformed provider stream frames fail without echoing upstream content', a
   const frames=streamEvents(response('data: invalid-secret-text\n\n').body,false);
   await assert.rejects(()=>frames.next(),error=>error.message==='The provider returned an invalid streaming frame.');
 });
+
+test('topic equivalence distinguishes programming languages with meaningful punctuation',()=>{
+  assert.deepEqual(equivalentTopics(['c','c++','c#','f#','.net','net'],'C++'),['c++']);
+  assert.deepEqual(equivalentTopics(['c','c++','c#'],'C#'),['c#']);
+  assert.deepEqual(equivalentTopics(['.net','net'],'.NET'),['.net']);
+});
+
+test('backup round-trips AI enabled and auto-tag preferences even with no configured models',async()=>{
+  const {exportBackup,parseBackup}=await import('../ai-backup.mjs');
+  const {applyImport}=await import('../ai-import.mjs');
+  const storage={get:async()=>({})};
+  const backup=await exportBackup(storage,{targets:[],defaultId:'',enabled:false,autoTag:false},{});
+  const imported=parseBackup(JSON.stringify(backup)).config;
+  const config={targets:[{id:'old'}],defaultId:'old',enabled:true,autoTag:true};
+  const keys={old:'test-secret'};
+  applyImport(config,keys,imported,true);
+  assert.deepEqual(config.targets,[]);
+  assert.deepEqual(keys,{});
+  assert.equal(config.enabled,false);
+  assert.equal(config.autoTag,false);
+  assert.throws(()=>parseBackup(JSON.stringify({...backup,targets:{}})),/Unsupported backup format/);
+});
+
+test('usage handles invalid token counts and cached usage without fabricated cost',async()=>{
+  const {summarizeUsage}=await import('../ai-usage.mjs');
+  assert.equal(summarizeUsage({provider:'openai',model:'gpt-6-luna'},[{prompt_tokens:-1,completion_tokens:10}]).cost,null);
+  assert.equal(summarizeUsage({provider:'openai',model:'gpt-6-luna'},[{prompt_tokens:10,completion_tokens:3,prompt_tokens_details:{cached_tokens:20}}]).cost,null);
+  assert.equal(summarizeUsage({provider:'ollama',model:'local'},[null]).cost,0);
+  assert.equal(summarizeUsage({provider:'gemini',model:'gemini-2.5-flash-lite'},[{promptTokenCount:1000,totalTokenCount:2000}]).cost,0.0005);
+});
+
+test('portable backup retains catalogue models from separate API accounts',async()=>{
+  const {exportBackup,parseBackup,scopeFor}=await import('../ai-backup.mjs');
+  const scope=scopeFor({provider:'openai'});
+  const storage={get:async key=>key==='ai:model-catalogues'?{[key]:{
+    first:{scope,savedAt:'2026-01-01T00:00:00Z',models:[{id:'gpt-first'}]},
+    second:{scope,savedAt:'2026-01-02T00:00:00Z',models:[{id:'gpt-second'}]}
+  }}:{}};
+  const backup=await exportBackup(storage,{targets:[],defaultId:''},{});
+  assert.deepEqual(parseBackup(JSON.stringify(backup)).catalogues[scope].models.map(item=>item.id).sort(),['gpt-first','gpt-second']);
+});

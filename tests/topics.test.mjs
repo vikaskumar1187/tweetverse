@@ -75,3 +75,9 @@ test('empty post searches can suggest the intended account category', () => {
   assert.equal(matchingCategory(' SYSTEM DESIGN ', ['system design']), 'system design');
   assert.equal(matchingCategory('system', ['system design']), '');
 });
+
+test('normalized separators cannot create unintended nested topic names',()=>{
+  assert.throws(()=>childPath('go','Interfaces／Methods'),/single name/);
+  assert.throws(()=>childPath('go','Interfaces，Methods'),/single name/);
+  assert.throws(()=>childPath('go','Interfaces\u0000Methods'),/single name/);
+});
