@@ -24,8 +24,10 @@ export function createAiBridge(env = process.env, fetcher = fetch) {
         if (bytes > 256 * 1024) return send(413, {error: 'AI request too large.'});
         chunks.push(chunk);
       }
-      const input = JSON.parse(Buffer.concat(chunks).toString());
-      if (request.url === '/ai/models') {
+      let input;
+      try{input=JSON.parse(Buffer.concat(chunks).toString());}catch{return send(400,{error:'Invalid AI request JSON.'});}
+      if(!input||typeof input!=='object'||Array.isArray(input))return send(400,{error:'Invalid AI request object.'});
+      if (new URL(request.url,'http://127.0.0.1:43127').pathname === '/ai/models') {
         if (!Object.hasOwn(environmentNames, input.provider)) return send(400,{error:'Unsupported provider.'});
         const key=env[environmentNames[input.provider]];
         if (!validSecret(key)) return send(401,{error:'Configure the provider environment variable.'});
@@ -34,8 +36,10 @@ export function createAiBridge(env = process.env, fetcher = fetch) {
       }
       if (!Object.hasOwn(environmentNames, input.provider) || typeof input.prompt !== 'string' ||
         input.prompt.length > 100_000 || !['analysis','chat','topic','topic_resolution','connection_test'].includes(input.schemaName) ||
-        !input.schema || typeof input.schema !== 'object') return send(400, {error: 'Invalid AI request.'});
-      const target = validateTarget({provider: input.provider, displayName: 'Environment model', model: input.model});
+        !input.schema || typeof input.schema !== 'object'||Array.isArray(input.schema)) return send(400, {error: 'Invalid AI request.'});
+      let target;
+      try{target=validateTarget({provider:input.provider,displayName:'Environment model',model:input.model});}
+      catch{return send(400,{error:'Invalid AI model configuration.'});}
       const key = env[environmentNames[target.provider]];
       if (!validSecret(key)) return send(401, {error: 'Set the provider environment variable before starting the companion.'});
       const upstream = requestFor(target, key, input.prompt, input.schema, input.schemaName);
@@ -43,7 +47,7 @@ export function createAiBridge(env = process.env, fetcher = fetch) {
         body: JSON.stringify(upstream.body), redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])});
       if (!result.ok || !result.body) {
         await result.body?.cancel();
-        return send(result.status || 502, {error: 'Upstream provider request failed.'});
+        return send(result.ok?502:result.status||502, {error: 'Upstream provider request failed.'});
       }
       response.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       response.writeHead(200);
