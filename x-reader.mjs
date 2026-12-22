@@ -35,17 +35,22 @@ export function readRenderedPosts(inspect = false) {
     const avatar = media.find(image => /\/profile_images\//.test(image.url ?? ''))?.url;
     const attachments = media.filter(image => /\/(?:media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\//.test(image.url ?? ''));
     const text = copy?.textContent?.trim() ?? '';
-    const truncated = /(?:^|\s)Show more$/i.test(text);
+    const showMore=[...article.querySelectorAll('[data-testid="tweet-text-show-more-link"]')].some(own);
+    const truncated = showMore || /(?:^|\s)Show more$/i.test(text);
+    const social=[...article.querySelectorAll('[data-testid="socialContext"]')].find(own)?.textContent??'';
     return {url, text: truncated ? text.replace(/(?:^|\s)Show more$/i, '').trimEnd() : text,
-      date: timestamp?.dateTime, links, media: attachments, avatar, truncated};
+      date: timestamp?.dateTime, links, media: attachments, avatar, truncated,
+      ...( /\breposted\b|\bretweeted\b/i.test(social)?{reposted:true}:{})};
   });
   if (!inspect) return posts;
   const path = location.pathname;
   const main = document.querySelector('main');
   const notice = main?.querySelector('[data-testid="emptyState"], [data-testid="error-detail"]');
+  const profile=document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+  const owner=profile?.pathname?.match(/^\/([a-z0-9_]{1,15})\/?$/i)?.[1]?.toLowerCase();
   return {
     path,
-    posts,
+    posts,owner,
     articleCount: articles.length,
     signIn: /^\/(?:login|i\/flow\/(?:login|signup))(?:\/|$)/i.test(path)
       || Boolean(main?.querySelector('input[autocomplete="username"], input[name="password"]')),
@@ -83,6 +88,7 @@ export function normalizePosts(rendered) {
       return url ? [[url, {url, alt: String(entry.alt ?? '').slice(0, 500), video: Boolean(entry.video)}]] : [];
     })).values()].slice(0, 4) : [];
     const avatar = safePostUrl(item.avatar, true);
+    if(item.reposted===true)post.reposted=true;
     if (links.length) post.links = links;
     if (media.length) post.media = media;
     if (avatar) post.avatar = avatar;
@@ -114,7 +120,7 @@ export class XSignInRequired extends Error {
   }
 }
 
-async function readTimeline(api, tab, wantedPath, timeout) {
+async function readTimeline(api, tab, wantedPath, timeout, collection, detailId) {
   const deadline = Date.now() + timeout;
   let lastSnapshot;
   let navigation;
@@ -130,7 +136,7 @@ async function readTimeline(api, tab, wantedPath, timeout) {
       let snapshot;
       try {
         const [frame] = await api.scripting.executeScript({
-          target: {tabId: tab.id}, func: readRenderedPosts, args: [true], injectImmediately: true
+          target: {tabId: tab.id}, func: collection?.kind==='identity'||collection?.kind==='following'?readRenderedFollowing:readRenderedPosts, args: [collection?.kind==='identity'?'identity':true], injectImmediately: true
         });
         snapshot = frame?.result;
       } catch {
@@ -139,15 +145,18 @@ async function readTimeline(api, tab, wantedPath, timeout) {
       if (snapshot?.signIn) throw new XSignInRequired();
       if (snapshot?.path?.toLowerCase().replace(/\/$/, '') === wantedPath) {
         lastSnapshot = snapshot;
-        const posts = normalizePosts(snapshot.posts);
-        if (posts.length) return {posts, empty: false};
-        if (/hasn.t posted|no posts yet|save posts for later|you don.t have any bookmarks/i.test(snapshot.notice)) {
-          return {posts: [], empty: true};
+        if(collection?.owner&&snapshot.owner&&snapshot.owner!==collection.owner)throw Error('The signed-in X account changed. Open X and retry.');
+        const posts = collection?.kind==='identity'||collection?.kind==='following'?normalizeFollowing(snapshot.posts):normalizePosts(snapshot.posts);
+        const ownerReady=!collection?.requireOwner||Boolean(snapshot.owner);
+        if (ownerReady&&posts.length&&(!detailId||posts.some(post=>post.id===detailId))) return {posts, empty: false,...(collection?{owner:snapshot.owner}: {})};
+        if (ownerReady&&/hasn.t posted|no posts yet|save posts for later|you don.t have any bookmarks|not following anyone/i.test(snapshot.notice??'')) {
+          return {posts: [], empty: true,...(collection?{owner:snapshot.owner}: {})};
         }
       }
     }
     if (Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 550));
   } while (Date.now() < deadline);
+  if(collection?.requireOwner&&!lastSnapshot?.owner)throw new TimelineUnavailable('X did not display the signed-in account.');
   if (lastSnapshot?.notice) throw new Error(`X says: ${lastSnapshot.notice}`);
   if (lastSnapshot?.articleCount) throw new Error('X displayed posts, but Tweetverse could not read their links.');
   if (pageKey(navigation) && pageKey(navigation) !== wantedPath) {
@@ -156,34 +165,74 @@ async function readTimeline(api, tab, wantedPath, timeout) {
   throw new TimelineUnavailable('X did not display a timeline during refresh. Try refreshing again in a moment.');
 }
 
-export async function collectTimeline(initial, next, {handle, limit, cutoff}) {
-  const posts = new Map();
-  let batch = initial;
-  let idle = 0;
-  for (let step = 0; ; step++) {
-    const size = posts.size;
-    for (const post of batch) {
-      if (post.handle !== handle) continue;
-      const date = Date.parse(post.date);
-      if (!cutoff || date >= cutoff) {
-        posts.set(post.id, mergePost(posts.get(post.id), post));
-      }
+export async function collectTimelineResult(initial, next, {handle,limit=500,cutoff=0,maxSteps=Math.max(80,Math.min(400,limit*2)),maxIdle=10,timeoutMs=300000,onProgress,includeReposts=false,knownIds=[],stopAtKnown=false}={}) {
+  const posts=new Map(),seen=new Set(),known=new Set(knownIds);
+  let knownBatches=0;
+  const deadline=Date.now()+timeoutMs;
+  let batch=initial,idle=0,oldBatches=0,reason='scroll-limit',steps=0;
+  for(;steps<=maxSteps;steps++){
+    let discovered=0,older=0,relevant=0,newRelevant=0,unknown=0;
+    for(const post of batch){
+      if(!post?.id)continue;
+      const fresh=!seen.has(post.id);
+      if(fresh){seen.add(post.id);discovered++;}
+      if(handle&&post.handle!==handle&&!(includeReposts&&post.reposted))continue;
+      if(fresh){newRelevant++;if(!known.has(post.id))unknown++;}
+      const date=Date.parse(post.date);
+      if(cutoff&&Number.isFinite(date)&&date<cutoff){older++;relevant++;continue;}
+      relevant++;
+      if(!cutoff||Number.isFinite(date)&&date>=cutoff)posts.set(post.id,mergePost(posts.get(post.id),post));
     }
-    idle = posts.size === size ? idle + 1 : 0;
-    if (posts.size >= limit || idle >= 6 || step >= 45) break;
-    batch = await next(idle);
-    if (!batch) break;
+    idle=discovered?0:idle+1;
+    oldBatches=cutoff&&relevant&&older===relevant&&discovered?oldBatches+1:discovered?0:oldBatches;
+    onProgress?.({retrieved:Math.min(posts.size,limit),scanned:seen.size,limit,steps});
+    if(newRelevant)knownBatches=unknown?0:knownBatches+1;
+    if(stopAtKnown&&knownBatches>=2){reason='already-collected';break;}
+    if(posts.size>=limit){reason='requested-limit';break;}
+    if(oldBatches>=3){reason='date-boundary';break;}
+    if(idle>=maxIdle){reason='no-new-posts';break;}
+    if(Date.now()>=deadline){reason='time-limit';break;}
+    if(steps===maxSteps)break;
+    try{
+      const result=await next(idle);
+      if(!result){reason='timeline-unavailable';break;}
+      if(!Array.isArray(result)){reason=result.reason??'timeline-unavailable';break;}
+      batch=result;
+    }catch(error){reason=error instanceof XSignInRequired?'sign-in-required':error.message;break;}
   }
-  return [...posts.values()];
+  return {posts:[...posts.values()],coverage:{requested:limit,retrieved:Math.min(posts.size,limit),scanned:seen.size,steps,reason}};
 }
 
-export async function readPage(url, timeout = 30000, collection) {
+export async function collectTimeline(initial,next,options){return (await collectTimelineResult(initial,next,options)).posts;}
+
+// Functions injected into the X tab must be self-contained.
+export function readRenderedFollowing(mode=false){
+  const profile=document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+  const owner=profile?.pathname?.match(/^\/([a-z0-9_]{1,15})\/?$/i)?.[1]?.toLowerCase();
+  const path=location.pathname;
+  const main=document.querySelector('main');
+  const signIn=/^\/(?:login|i\/flow\/(?:login|signup))(?:\/|$)/i.test(path)||Boolean(main?.querySelector('input[autocomplete="username"], input[name="password"]'));
+  const posts=mode==='identity'?(owner?[{id:owner,handle:owner}]:[]):[...document.querySelectorAll('[data-testid="UserCell"]')].flatMap(cell=>{
+    const anchors=[...cell.querySelectorAll('a[href]')];
+    const anchor=anchors.find(a=>/^\/[a-z0-9_]{1,15}\/?$/i.test(a.pathname)&&a.origin==='https://x.com');
+    const handle=anchor?.pathname?.split('/')[1]?.toLowerCase();
+    if(!handle)return [];
+    return [{id:handle,handle,name:cell.querySelector('[data-testid="UserName"]')?.textContent?.trim()??handle}];
+  });
+  return {path,owner,signIn,posts,articleCount:posts.length,notice:main?.querySelector('[data-testid="emptyState"],[data-testid="error-detail"]')?.innerText?.trim()??''};
+}
+
+export function normalizeFollowing(items){
+  return [...new Map((Array.isArray(items)?items:[]).filter(item=>/^[a-z0-9_]{1,15}$/.test(item?.handle??'')).map(item=>[item.handle,{id:item.handle,handle:item.handle,name:typeof item.name==='string'?item.name.slice(0,200):item.handle}])).values()];
+}
+
+export async function readPage(url, timeout = 30000, collection, detailId) {
   const api = extensionApi();
   const wantedPath = pageKey(url);
   if (!wantedPath) throw new Error('Open a valid X source.');
   const existing = (await api.tabs.query({url: 'https://x.com/*', currentWindow: true}))
     .find(tab => pageKey(tab.url) === wantedPath && !tab.incognito);
-  if (existing && !collection) {
+  if (existing && !collection && !detailId) {
     try {
       return await readTimeline(api, existing, wantedPath, Math.min(timeout, 4000));
     } catch (error) {
@@ -196,21 +245,44 @@ export async function readPage(url, timeout = 30000, collection) {
   try {
     let initial;
     try {
-      initial = await readTimeline(api, worker, wantedPath, Math.min(timeout, 6500));
+      initial = await readTimeline(api, worker, wantedPath, Math.min(timeout, 6500),collection,detailId);
     } catch (error) {
-      if (!(error instanceof TimelineUnavailable)) throw error;
+      if (!(error instanceof TimelineUnavailable)||collection?.backgroundOnly) throw error;
       // Some X timelines only render when the tab is visible.
       await api.tabs.update(worker.id, {active: true});
-      initial = await readTimeline(api, worker, wantedPath, timeout);
+      try {
+        initial = await readTimeline(api, worker, wantedPath, timeout,collection,detailId);
+      } catch (error) {
+        if(collection?.requireOwner&&error instanceof TimelineUnavailable)throw new XSignInRequired();
+        throw error;
+      }
     }
-    if (!collection || initial.empty) return initial;
+    if(detailId){
+      const root=initial.posts.find(post=>post.id===detailId);
+      if(!root?.truncated)return initial;
+      const [frame]=await api.scripting.executeScript({target:{tabId:worker.id},func:expandRenderedPost,args:[wantedPath]});
+      if(frame?.result!==true)return initial;
+      const merged=new Map(initial.posts.map(post=>[post.id,post]));
+      const deadline=Date.now()+5000;
+      while(Date.now()<deadline){
+        await new Promise(resolve=>setTimeout(resolve,350));
+        if(pageKey((await api.tabs.get(worker.id)).url)!==wantedPath)break;
+        const [snapshot]=await api.scripting.executeScript({target:{tabId:worker.id},func:readRenderedPosts,args:[true]});
+        if(snapshot?.result?.path?.toLowerCase().replace(/\/$/,'')!==wantedPath)break;
+        for(const post of normalizePosts(snapshot.result.posts))merged.set(post.id,mergePost(merged.get(post.id),post));
+        if(!merged.get(detailId)?.truncated)break;
+      }
+      return {...initial,posts:[...merged.values()]};
+    }
+    if (!collection) return initial;
+    if(initial.empty)return {...initial,coverage:{requested:collection.limit,retrieved:0,scanned:0,steps:0,reason:'empty'}};
     let activatedForScroll = false;
-    const posts = await collectTimeline(initial.posts, async idle => {
+    const result = await collectTimelineResult(initial.posts, async idle => {
       try {
         const current = await api.tabs.get(worker.id);
-        if (pageKey(current.url) !== wantedPath) return null;
+        if (pageKey(current.url) !== wantedPath) return {reason:'timeline-redirected'};
         // A background timeline can render its first batch but stall on pagination.
-        if (idle === 3 && !current.active && !activatedForScroll) {
+        if (idle === 3 && !current.active && !activatedForScroll && !collection.backgroundOnly) {
           await api.tabs.update(worker.id, {active: true});
           activatedForScroll = true;
         }
@@ -218,22 +290,25 @@ export async function readPage(url, timeout = 30000, collection) {
           target: {tabId: worker.id},
           func: path => {
             if (location.pathname.toLowerCase().replace(/\/$/, '') === path) {
-              window.scrollBy({top: Math.max(250, window.innerHeight * 0.8), behavior: 'instant'});
+              window.scrollBy({top: Math.max(250, window.innerHeight * 0.72), behavior: 'instant'});
             }
           },
           args: [wantedPath]
         });
-        await new Promise(resolve => setTimeout(resolve, idle > 0 ? 1400 : 750));
+        await new Promise(resolve => setTimeout(resolve, idle > 0 ? Math.min(3200,1000+idle*300) : 850));
         const [frame] = await api.scripting.executeScript({
-          target: {tabId: worker.id}, func: readRenderedPosts, args: [true]
+          target: {tabId: worker.id}, func: collection.kind==='following'||collection.kind==='identity'?readRenderedFollowing:readRenderedPosts, args: [collection.kind==='identity'?'identity':true]
         });
-        if (frame?.result?.path?.toLowerCase().replace(/\/$/, '') !== wantedPath || frame.result.signIn) return null;
-        return normalizePosts(frame.result.posts);
+        if(frame?.result?.signIn)return {reason:'sign-in-required'};
+        if(frame?.result?.path?.toLowerCase().replace(/\/$/, '')!==wantedPath)return {reason:'timeline-redirected'};
+        if(initial.owner&&frame.result.owner&&frame.result.owner!==initial.owner)return {reason:'account-changed'};
+        if(collection.requireOwner&&!frame.result.owner)return {reason:'sign-in-required'};
+        return collection.kind==='following'||collection.kind==='identity'?normalizeFollowing(frame.result.posts):normalizePosts(frame.result.posts);
       } catch {
-        return null;
+        return {reason:'timeline-read-failed'};
       }
     }, collection);
-    return {posts, empty: !posts.length};
+    return {...result,owner:initial.owner,empty:!result.posts.length};
   } finally {
     try {
       const current = await api.tabs.get(worker.id).catch(() => null);
@@ -246,11 +321,60 @@ export async function readPage(url, timeout = 30000, collection) {
   }
 }
 
-export async function readVisiblePublicPosts(handle, {limit, days = 0}, reader = readPage) {
+export async function readVisiblePublicPosts(handle, {limit,days=0,replies=false,includeReposts=false,onProgress,onCoverage,backgroundOnly=false,knownIds=[],stopAtKnown=false}, reader=readPage) {
   if (!/^[a-z0-9_]{1,15}$/.test(handle)) throw new Error('Enter a valid X handle.');
   const cutoff = days ? Date.now() - days * 86_400_000 : 0;
-  const {posts} = await reader(`https://x.com/${handle}`, 30000, {handle, limit, cutoff});
-  return posts.filter(post => post.handle === handle && (!days || Date.parse(post.date) >= cutoff))
+  const {posts,coverage}=await reader(`https://x.com/${handle}${replies?'/with_replies':''}`,30000,{handle,limit,cutoff,includeReposts,onProgress,backgroundOnly,knownIds,stopAtKnown,...(backgroundOnly?{maxSteps:20,timeoutMs:25000,maxIdle:4}:{})});
+  onCoverage?.(coverage);
+  return posts.filter(post => (post.handle===handle||(includeReposts&&post.reposted)) && (!days || Date.parse(post.date) >= cutoff))
     .sort((left, right) => (Date.parse(right.date) || 0) - (Date.parse(left.date) || 0))
     .slice(0, limit);
+}
+
+
+export async function readBookmarks(limit,onProgress,reader=readPage,options={}){
+  const result=await reader('https://x.com/i/bookmarks',30000,{kind:'bookmarks',limit,requireOwner:true,onProgress,...options});
+  return {...result,posts:result.posts.slice(0,limit)};
+}
+
+export async function readXIdentity(reader=readPage){
+  const identity=await reader('https://x.com/home',30000,{kind:'identity',limit:1,requireOwner:true});
+  if(!identity.owner)throw new XSignInRequired();
+  return identity.owner;
+}
+
+export async function readFollowingAccounts(limit,onProgress,reader=readPage){
+  const owner=await readXIdentity(reader);
+  const result=await reader('https://x.com/'+owner+'/following',30000,{kind:'following',limit,owner,requireOwner:true,onProgress});
+  return {...result,owner,accounts:result.posts.slice(0,limit)};
+}
+
+export async function readXHome(limit,onProgress,reader=readPage,options={}){
+  const result=await reader('https://x.com/home',30000,{kind:'home',limit,requireOwner:true,onProgress,...options});
+  return {...result,posts:result.posts.slice(0,limit)};
+}
+
+// Only the exact requested post can be expanded, on a temporary detail tab.
+export function expandRenderedPost(path){
+  if(location.pathname.toLowerCase().replace(/\/$/,'')!==path)return false;
+  const selector='[data-testid="tweet"], [role="article"][data-href], article';
+  const matches=[...document.querySelectorAll(selector)].filter(article=>{
+    if(article.getAttribute('data-href')?.toLowerCase()===path)return true;
+    const time=[...article.querySelectorAll('time')].find(node=>node.closest(selector)===article);
+    return time?.closest('a[href]')?.pathname?.toLowerCase().replace(/\/$/,'')===path;
+  });
+  if(matches.length!==1)return false;
+  const controls=[...matches[0].querySelectorAll('[data-testid="tweet-text-show-more-link"]')].filter(node=>node.closest(selector)===matches[0]);
+  if(controls.length!==1||controls[0].getAttribute('aria-disabled')==='true')return false;
+  controls[0].click();
+  return true;
+}
+
+export async function readFullPost(url,reader=readPage){
+  const link=postLink(url);
+  if(!link)throw Error('Open a valid X post.');
+  const {posts}=await reader(link.url,30000,undefined,link.id);
+  const root=posts.find(post=>post.id===link.id);
+  if(!root)throw Error('X did not display the original post.');
+  return {root,posts};
 }

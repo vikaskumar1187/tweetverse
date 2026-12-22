@@ -14,11 +14,12 @@ export function datePredicate({days = 0, from = '', through = ''}, now = Date.no
   });
 }
 
-export function withinView(record, view) {
+export function withinView(record, view, owner) {
   const disposition = dispositionOf(record);
   switch (view) {
-    case 'inbox': return disposition === 'new' && Boolean(record.creators?.length);
-    case 'bookmarks': return Boolean(record.bookmarked);
+    case 'inbox': return !['skipped','archived'].includes(disposition) && Boolean(record.creators?.length);
+    case 'xhome': return Boolean(owner&&record.homeOwners?.includes(owner))&&!['skipped','archived'].includes(disposition);
+    case 'bookmarks': return owner&&Array.isArray(record.bookmarkOwners)?record.bookmarkOwners.includes(owner):Boolean(record.bookmarked);
     case 'liked': return disposition === 'liked';
     case 'favorites': return Boolean(record.favorite);
     case 'skipped': return disposition === 'skipped';
@@ -31,7 +32,9 @@ export function importPost(previous, post, source) {
   const record = mergeRecord(previous, post, [post], source.topics ?? [], '');
   return {
     ...record,
+    ...(source.kind==='home'&&source.owner?{homeOwners:[...new Set([...(previous?.homeOwners??[]),source.owner])]}:{}),
     bookmarked: source.kind === 'bookmarks' || Boolean(previous?.bookmarked),
+    ...(source.kind==='bookmarks'&&source.owner?{bookmarkOwners:[...new Set([...(previous?.bookmarkOwners??[]),source.owner])],bookmarkSeenAt:new Date().toISOString()}:{}),
     creators: [...new Set([...(previous?.creators ?? []), ...(source.handle ? [source.handle] : [])])],
     disposition: previous ? dispositionOf(previous) : 'new'
   };
@@ -116,4 +119,26 @@ export function readStoredAccount(value){
   const handle=typeof value?.handle==='string'?accountHandle(value.handle):null;
   if(!handle)return null;
   return {...value,handle,topics:Array.isArray(value.topics)?value.topics.filter(topic=>typeof topic==='string'&&topic.trim()):[]};
+}
+
+// Update only the verified signed-in account's membership; keep the saved post and its topics.
+export function bookmarkMembership(record,owner,desired){
+  const owners=new Set(Array.isArray(record.bookmarkOwners)?record.bookmarkOwners:[]);
+  if(desired)owners.add(owner);else owners.delete(owner);
+  return {...record,bookmarkOwners:[...owners],bookmarked:owners.size>0};
+}
+
+export async function importFollowingAccounts(owner,accounts){
+  return navigator.locks.request('tweetverse-catalog',async()=>{
+    const storage=extensionApi().storage.local;
+    const handles=[...new Set(accounts.map(account=>typeof account?.handle==='string'?accountHandle(account.handle):null).filter(Boolean))];
+    const keys=handles.map(handle=>'person:'+handle);
+    const current=await storage.get(keys);
+    const changes=Object.fromEntries(handles.map(handle=>{
+      const key='person:'+handle,previous=current[key]??{handle,topics:[]};
+      return [key,{...previous,handle,xFollowingOwners:[...new Set([...(previous.xFollowingOwners??[]),owner])]}];
+    }));
+    if(keys.length)await storage.set(changes);
+    return keys.filter(key=>!current[key]).length;
+  });
 }

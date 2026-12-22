@@ -30,7 +30,7 @@ export function matches(record, query, person, topic) {
 
 export function mergePost(previous, post) {
   if (!previous) return post;
-  const keepText = typeof previous.text==='string' && (!post.text || (typeof post.text==='string' && (
+  const keepText = typeof previous.text==='string' && previous.text.length>0 && (!post.text || (typeof post.text==='string' && (
     post.truncated && !previous.truncated || post.text.length < previous.text.length && previous.text.startsWith(post.text)
   )));
   const merged = {...previous, ...post};
