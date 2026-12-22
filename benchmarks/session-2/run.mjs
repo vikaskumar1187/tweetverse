@@ -1,6 +1,7 @@
 import {mkdir,writeFile} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {stopBenchmarkAfter} from '../../ai-errors.mjs';
 import {analyzeTweet} from '../../ai-analysis.mjs';
 import {summarizeUsage} from '../../ai-usage.mjs';
 import {createRunTrace,validationCounts} from '../../ai-run-trace.mjs';
@@ -32,30 +33,32 @@ async function main(){
   for (const config of targets) {
     console.error('Benchmarking '+config.target.provider+' / '+config.target.model);
     const runs = [];
+    let unavailable;
     for (const fixture of cases) {
       console.error('  '+fixture.id);
       const trace=createRunTrace(config.target);
       let result;
       let error;
       try {
+        if(unavailable)throw Error('Skipped remaining tasks after provider failure: '+unavailable);
         result = await analyzeTweet({...config, tweet: fixture.tweet, paths, mode, question, onEvent(event) {
           trace.event(event);
         }});
-      } catch (failure) { error = failure.message; }
+      } catch (failure) { error = failure.message;if(stopBenchmarkAfter(failure))unavailable=error; }
       const resolution = result?.resolution;
       const actual = resolution?.decision === 'create' ? [resolution.parentId, resolution.name.toLowerCase()].filter(Boolean).join(' → ') :
         resolution?.topicId || resolution?.decision;
       const measurement=trace.finish();
       runs.push({fixture, actual, matchesExpectedTopic: actual === fixture.expected && !result?.resolutionError,
-        firstMs:measurement.firstMs,totalMs:measurement.totalMs,calls:measurement.attempts,usage:measurement.usage,
+        firstMs:measurement.firstMs,totalMs:measurement.attempts.length?measurement.totalMs:null,calls:measurement.attempts,usage:measurement.usage,
         outcome:result,analysis: result?.analysis, error: error ?? result?.resolutionError});
     }
 
     const calls = runs.flatMap(run => run.calls);
     const counts=validationCounts(runs);
     const usage=summarizeUsage(config.target,calls.map(call=>call.usage));
-    const knownCost = config.target.provider === 'gemini' && geminiRate !== undefined && outputRate !== undefined && calls.length && calls.every(call =>
-        Number.isFinite(call.usage?.promptTokenCount) && Number.isFinite(call.usage?.totalTokenCount)) && Number.isFinite(Number(geminiRate)) && Number(geminiRate)>=0 && Number.isFinite(Number(outputRate)) && Number(outputRate)>=0
+    const knownCost = config.target.provider === 'gemini' && geminiRate !== undefined && outputRate !== undefined && calls.length && usage.complete && calls.every(call =>
+        Number.isFinite(call.usage?.promptTokenCount) && Number.isFinite(call.usage?.totalTokenCount) && (call.usage.cachedContentTokenCount??0)===0) && Number.isFinite(Number(geminiRate)) && Number(geminiRate)>=0 && Number.isFinite(Number(outputRate)) && Number(outputRate)>=0
         ? calls.reduce((sum, {usage}) => sum + (usage.promptTokenCount * Number(geminiRate)
           + (usage.totalTokenCount - usage.promptTokenCount) * Number(outputRate)) / 1_000_000, 0) : usage.cost;
     const summary={provider: config.target.provider, model: config.target.model, paths, runs,
