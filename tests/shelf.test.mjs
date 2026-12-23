@@ -72,10 +72,12 @@ test('Inbox renders on startup and refresh completes after a range change', asyn
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(control('#count').textContent, '0 posts', control('#status').textContent);
   assert.equal(control('#custom-fetch-limit').hidden, true);
+  assert.match(control('#fetch-source-note').textContent, /up to 15 posts per account.*may miss posts/);
   control('#fetch-limit-preset').value = '50';
   control('#fetch-limit-preset').dispatchEvent(new Event('change'));
   assert.equal(control('#api-setup-link').hidden, false);
   assert.match(control('#fetch-source-note').textContent, /companion and an X app token/);
+  assert.match(control('#fetch-source-note').textContent, /up to 50 posts per account.*may miss posts/);
   control('#fetch-limit-preset').value = 'custom';
   control('#fetch-limit-preset').dispatchEvent(new Event('change'));
   assert.equal(control('#custom-fetch-limit').hidden, false);
@@ -103,4 +105,30 @@ test('Inbox renders on startup and refresh completes after a range change', asyn
   less.dispatchEvent(new Event('click'));
   assert.ok(find(control('#records'),'Show more'));
   assert.equal(tabCreates,requests);
+  control('#person').value = '';
+  await chrome.storage.local.set({'post:2': {url:'https://x.com/other/status/2', creators:['alexxubyte'], posts:[{id:'2', handle:'other', text:'Unselected', date:new Date().toISOString()}]}});
+  await new Promise(resolve => setTimeout(resolve,20));
+  assert.equal(control('#count').textContent, '1 post · last 7 days', 'Inbox excludes an unselected author even with selected-account provenance');
+  const manual = control('#manual');
+  const button = new Control();
+  let resets = 0;
+  manual.querySelector = () => button;
+  manual.reset = () => { resets++; };
+  manual.fields = {url:'https://x.com/example/status/123456789', topics:'test', note:'Local test'};
+  mock(globalThis, 'FormData', class {
+    constructor(form) { this.fields = form.fields; }
+    get(key) { return this.fields[key] || ''; }
+  });
+  manual.dispatchEvent(new Event('submit', {cancelable:true}));
+  await new Promise(resolve => setTimeout(resolve,20));
+  assert.equal(control('#manual-status').textContent, 'Saved to My Feed.');
+  assert.equal(values['post:123456789'].disposition, 'liked');
+  assert.equal(resets, 1);
+  assert.equal(button.disabled, false);
+  manual.fields.url = "https://example.com/not-a-post";
+  manual.dispatchEvent(new Event('submit', {cancelable:true}));
+  await new Promise(resolve => setTimeout(resolve,20));
+  assert.match(control('#manual-status').textContent, /Enter an individual post URL/);
+  assert.equal(resets, 1);
+  assert.equal(button.disabled, false);
 });

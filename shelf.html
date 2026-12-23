@@ -42,13 +42,13 @@
       </form>
       <p id="account-search-status" role="status"></p>
       <ul id="account-results" aria-label="Account search results" hidden></ul>
-      <form id="follow" class="account-edit"><label>X handle<input name="handle" placeholder="@karpathy" required></label><label>Categories<input name="topics" placeholder="Optional · AI, Agents" list="account-categories"></label><datalist id="account-categories"></datalist><button>Save account</button></form>
+      <form id="follow" class="account-edit"><label>X handle<input name="handle" placeholder="@karpathy" required></label><div class="account-category-editor"><span>Categories</span><div id="account-selected-categories" class="tags" aria-label="Selected categories"></div><label>Choose existing category<select id="account-category-picker"></select></label><button type="button" id="add-account-category" class="secondary">Add category</button><details><summary>Type categories manually</summary><label>Comma-separated categories<input name="topics" placeholder="Optional · AI, Agents" list="account-categories"></label><datalist id="account-categories"></datalist></details></div><button>Save account</button></form>
       </details><div id="people"></div>
       <details id="public-setup" class="feed-setup" hidden><summary>Advanced X API setup</summary><p>For historical ranges, higher limits, or account search, open a terminal in the extracted Tweetverse folder and run <code>node companion/server.mjs</code>. Leave it running. Set an X app bearer token in the companion’s environment. Check API access and billing in your X developer account before using this option. X API requests may incur charges.</p><button type="button" class="secondary" id="check-companion">Check connection</button><p id="companion-status" role="status"></p></details>
     </section>
     <section>
       <h2>Save a link</h2>
-      <form id="manual"><label>X post URL<input name="url" type="url" placeholder="https://x.com/…" required></label><label>Topics<input name="topics" placeholder="Go, system design"></label><label>Note<textarea name="note" rows="2"></textarea></label><button>Add to My Feed</button></form>
+      <form id="manual"><label>X post URL<input name="url" type="url" placeholder="https://x.com/…" required></label><label>Topics<input name="topics" placeholder="Go, system design"></label><label>Note<textarea name="note" rows="2"></textarea></label><button>Add to My Feed</button><p id="manual-status" role="status" class="muted"></p></form>
     </section>
   </aside>
   <section class="collection" aria-labelledby="heading">

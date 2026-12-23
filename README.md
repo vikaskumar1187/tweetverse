@@ -87,6 +87,8 @@ Records from the prototype keep their IDs and remain readable. The release uses 
 
 ## Tests
 
+See [local verification](TESTING.md) for the latest results, remaining live checks, and the bounded provider smoke test.
+
 From the extension directory, run `node --test tests/*.test.mjs` with Node.js 22 or newer. The suite covers the manifest, source normalization, thread ordering, concurrent writes, review state, and compatibility with prototype records. The assignment demo doubles as a signed-in Chrome acceptance check.
 
 ## Next releases

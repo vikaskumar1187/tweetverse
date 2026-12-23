@@ -1,3 +1,4 @@
+import { updateHierarchyPicker, syncHierarchyPicker, showHierarchyPath } from './hierarchy-picker.mjs';
 import {createAiWorkspace} from './ai-ui.mjs';
 import {extensionApi,protectLocalStorage} from './webextension.mjs';
 import {accountHandle, element, external, getCatalogueData, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
@@ -262,9 +263,9 @@ function renderTopicEditor(record) {
 
   const form = element('form');
   const picker = element('select');
-  selectOptions(picker, 'Choose a topic or subtopic', postTopics.filter(topic => !record.topics.includes(topic)));
   const pickerLabel = element('label', 'Add existing topic');
   pickerLabel.append(picker);
+  updateHierarchyPicker(picker, 'Choose a topic or subtopic', postTopics.filter(topic => !record.topics.includes(topic)));
   const create = element('details');
   create.append(element('summary', 'Create a topic or subtopic'));
   const name = element('input');
@@ -272,9 +273,9 @@ function renderTopicEditor(record) {
   const nameLabel = element('label', 'Name');
   nameLabel.append(name);
   const parent = element('select');
-  selectOptions(parent, 'No parent', postTopics.filter(topic => topic.split(' → ').length < maxPathDepth));
   const parentLabel = element('label', 'Parent topic');
   parentLabel.append(parent);
+  updateHierarchyPicker(parent, 'No parent', postTopics.filter(topic => topic.split(' → ').length < maxPathDepth));
 
   const note = element('textarea');
   note.value = record.note ?? '';
@@ -314,7 +315,8 @@ function renderTopicEditor(record) {
   const assigned = element('div', '', 'tags');
   for (const topic of record.topics) {
     const button = saveAction(`${topic} ×`, () => save('', topic, note.value.trim()));
-    button.setAttribute('aria-label', `Remove topic ${topic}`);
+    showHierarchyPath(button, topic, ' \u00d7');
+    button.setAttribute('aria-label', `Remove topic ${topic.split(' \u2192 ').join(', ')}`);
     assigned.append(button);
   }
   const add = saveAction('Add topic', async () => {
@@ -360,11 +362,14 @@ function renderRecord(record, excerpt = '') {
   }
   const tags = element('div', '', 'tags');
   for (const topic of record.topics) {
-    tags.append(action(topic, async () => {
+    const button = action(topic, async () => {
       $('#views').querySelector('[data-view=topics]').click();
       $('#topic').value = topic;
       render();
-    }));
+    });
+    showHierarchyPath(button, topic);
+    button.setAttribute('aria-label', `Find topic ${topic.split(' \u2192 ').join(', ')}`);
+    tags.append(button);
   }
   if (record.topics.length) card.append(tags);
   if (record.note) card.append(element('p', record.note, 'note'));
@@ -414,9 +419,10 @@ function renderRecord(record, excerpt = '') {
 function render() {
   $('#topic-title').textContent = view === 'inbox' ? 'Category' : 'Topic';
   const options = view === 'inbox' ? categories : postTopics;
-  selectOptions($('#topic'), view === 'inbox' ? 'All categories' : 'All topics', [...new Set(options)].sort());
+  updateHierarchyPicker($('#topic'), view === 'inbox' ? 'All categories' : 'All topics', [...new Set(options)].sort());
   if (view === 'inbox' && [...$('#topic').options].some(option => option.value === inboxCategory)) {
     $('#topic').value = inboxCategory;
+    syncHierarchyPicker($('#topic'));
   }
   const topic = $('#topic').value;
   const scoped = view === 'inbox' ? accountsForCategory(topic) : people;
@@ -436,7 +442,7 @@ function render() {
   const showReviewed = $('#show-reviewed').checked;
   visible = byTopic ? hits.map(hit => hit.record) : records.filter(record => withinView(record, view,xOwner)
     && (view !== 'bookmarks' || showReviewed || !['skipped', 'archived'].includes(dispositionOf(record)))
-    && (view !== 'inbox' || record.creators.some(handle => followed.has(handle)))
+    && (view !== 'inbox' || followed.has(record.handle))
     && (view === 'inbox' || inTopic(record.topics, topic))
     && matches(record, query, person, ''));
   visible = visible.filter(dated);
@@ -480,7 +486,7 @@ function render() {
     const nextCards=new Map();
     const cards=visible.slice(0,limit).map(record=>{
       const excerpt=visibleExcerpts.get(record.id);
-      const signature=JSON.stringify([record,excerpt,view,xOwner,openTopicEditor,expandedThreads.has(record.id),continuationCandidates.get(record.id),record.posts.map(post=>[expandedPosts.has(post.id),pendingPostReads.has(post.id),postReadMessages.get(post.id)])]);
+      const signature=JSON.stringify([record,excerpt,view,xOwner,openTopicEditor,postTopics,expandedThreads.has(record.id),continuationCandidates.get(record.id),record.posts.map(post=>[expandedPosts.has(post.id),pendingPostReads.has(post.id),postReadMessages.get(post.id)])]);
       const cached=renderedCards.get(record.id);
       const entry=cached?.signature===signature?cached:{signature,node:renderRecord(record,excerpt)};
       nextCards.set(record.id,entry);return entry.node;
@@ -525,6 +531,7 @@ function accountsForCategory(topic) {
 function resetCategoryForm() {
   editingCategory = '';
   $('#category-form').reset();
+  syncHierarchyPicker($('#category-form').elements.parent);
   $('#category-submit').textContent = $('#taxonomy').value === 'post' ? 'Add topic' : 'Add category';
   $('#category-cancel').hidden = true;
 }
@@ -540,7 +547,7 @@ function renderCategories() {
   }
   const labels = kind === 'post' ? postTopics : categories;
   const noun = kind === 'post' ? 'topic' : 'category';
-  selectOptions(form.elements.parent, 'No parent', labels.filter(label => !editingCategory || !inTopic([label], editingCategory)));
+  updateHierarchyPicker(form.elements.parent, 'No parent', labels.filter(label => !editingCategory || !inTopic([label], editingCategory)));
   const query = $('#category-search').value.trim().toLowerCase();
   const shown = labels.filter(path => !query || path.includes(query) ||
     labels.some(other => other.includes(query) && inTopic([other], path)));
@@ -593,6 +600,7 @@ function renderCategories() {
       renderCategories();
       form.elements.name.value = '';
       form.elements.parent.value = category;
+      syncHierarchyPicker(form.elements.parent);
       $('#category-submit').textContent = 'Add ' + noun;
       $('#category-cancel').hidden = false;
       form.elements.name.focus();
@@ -602,6 +610,7 @@ function renderCategories() {
       const parts = category.split(' → ');
       form.elements.name.value = parts.at(-1);
       form.elements.parent.value = parts.slice(0, -1).join(' → ');
+      syncHierarchyPicker(form.elements.parent);
       $('#category-submit').textContent = 'Save ' + noun;
       $('#category-cancel').hidden = false;
       form.elements.name.focus();
@@ -709,7 +718,15 @@ async function refresh() {
     const row = element('div', '', 'person');
     const details = element('div');
     details.append(external(`@${person.handle}`, `https://x.com/${person.handle}`));
-    if (person.topics.length) details.append(element('p', person.topics.join(', '), 'muted'));
+    if (person.topics.length) {
+      const paths = element('div', '', 'account-paths muted');
+      for (const topic of person.topics) {
+        const path = showHierarchyPath(element('p', '', 'account-path'), topic);
+        path.setAttribute('aria-label', topic.split(' \u2192 ').join(', '));
+        paths.append(path);
+      }
+      details.append(paths);
+    }
     const button = action('Remove', () => navigator.locks.request('tweetverse-catalog',()=>remove(`person:${person.handle}`)));
     button.setAttribute('aria-label', `Remove @${person.handle}`);
     const edit = action('Edit', async () => {
@@ -722,6 +739,7 @@ async function refresh() {
     return row;
   }));
   $('#account-categories').replaceChildren(...categories.map(category => new Option(category, category)));
+  renderAccountCategories();
   render();
 }
 
@@ -845,12 +863,45 @@ async function changeXFollowing(handle,desired){
   });
 }
 
+function renderAccountCategories() {
+  const input = $('#follow').elements?.topics;
+  if (!input) return;
+  let selected = topicsFrom(input.value);
+  try { selected = topicPaths(selected); } catch { /* Manual input may be incomplete. */ }
+  const list = $('#account-selected-categories');
+  list.replaceChildren(...selected.map(topic => {
+    const button = action('', () => {
+      input.value = selected.filter(value => value !== topic).join(', ');
+      renderAccountCategories();
+    });
+    showHierarchyPath(button, topic, ' \u00d7');
+    button.setAttribute('aria-label', `Remove category ${topic.split(' \u2192 ').join(', ')}`);
+    return button;
+  }));
+  const picker = $('#account-category-picker');
+  updateHierarchyPicker(picker, 'Choose a category', categories.filter(value => !selected.includes(value)));
+  $('#add-account-category').disabled = !picker.value;
+}
+$('#account-category-picker').addEventListener('change', () => {
+  $('#add-account-category').disabled = !$('#account-category-picker').value;
+});
+$('#add-account-category').addEventListener('click', () => {
+  const input = $('#follow').elements.topics, picker = $('#account-category-picker');
+  if (!picker.value) return;
+  input.value = [...topicsFrom(input.value), picker.value].join(', ');
+  picker.value = '';
+  renderAccountCategories();
+});
+$('#follow').elements?.topics?.addEventListener('input', renderAccountCategories);
 function useAccount(handle) {
   const form = $('#follow');
   const existing = people.find(account => account.handle === handle);
   form.elements.handle.value = handle;
   form.elements.topics.value = existing?.topics.join(', ') ?? ($('#topic').value && view === 'inbox' ? $('#topic').value : '');
-  form.elements.topics.focus();
+  const panel = form.closest?.('details');
+  if (panel) panel.open = true;
+  renderAccountCategories();
+  form.querySelector?.('.hierarchy-summary')?.focus();
 }
 
 $('#account-search').addEventListener('submit', async event => {
@@ -910,14 +961,18 @@ function onSubmit(selector, submit) {
   $(selector).addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.currentTarget;
-    const button = form.querySelector('button');
+    const button = form.querySelector('button[type=submit], button:not([type])');
+    const feedback = selector === '#manual' ? $('#manual-status') : status;
     button.disabled = true;
+    feedback.textContent = '';
     try {
       const message = await submit(new FormData(form));
       form.reset();
-      status.textContent = message || 'Saved.';
+      if (selector === '#follow') renderAccountCategories();
+      feedback.textContent = message || (selector === '#manual' ? 'Saved to My Feed.' : 'Saved.');
     } catch (error) {
       report(error);
+      if (feedback !== status) feedback.textContent = error.message || String(error);
     } finally {
       button.disabled = false;
     }
@@ -932,7 +987,7 @@ onSubmit('#follow', async data => {
     await put(key,{...previous,handle,topics:topicPaths(topicsFrom(data.get('topics')))});
   });
   await refresh();
-  return `Added @${handle}. Choose the account in Inbox to view its posts.`;
+  return `Added @${handle}. Choose the account in My accounts to view its posts.`;
 });
 
 onSubmit('#manual', async data => {
@@ -1033,11 +1088,8 @@ function showRefreshSource() {
     $('#fetch-source-note').textContent = 'X API refresh requires the local companion and an X app token with timeline access. Check API access and billing. Charges may apply.';
     return;
   }
-  const range = days ? `The Inbox shows collected posts from the last ${days} days. ` : '';
-  const coverage = deeper
-    ? 'X may load fewer posts than requested. For deeper retrieval, X API requires the companion and an X app token. '
-    : '';
-  $('#fetch-source-note').textContent = `${range}${coverage}Browser refresh uses no API setup. Sign in only if X asks.`;
+  const range = days ? `My accounts shows collected posts from the last ${days} days. ` : '';
+  $('#fetch-source-note').textContent = `${range}Browser refresh collects up to ${limit} posts per account from what X renders; it may miss posts. Sign in if X asks. ${deeper ? 'For deeper retrieval, X API requires the companion and an X app token.' : ''}`;
 }
 
 $('#fetch-source').addEventListener('change', showRefreshSource);
