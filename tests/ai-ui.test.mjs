@@ -7,6 +7,8 @@ class Element extends EventTarget {
   prepend(...nodes){this.children.unshift(...nodes);}
   replaceChildren(...nodes){this.children=[];if(this.tagName==='select')this.value='';this.append(...nodes);}
   setAttribute(name,value){this.attributes[name]=value;}
+  get classList(){return {add: name => {this.className = (this.className || '') + ' ' + name;}, contains: name => (this.className || '').split(' ').includes(name)};}
+  show(){this.open=true;this.modal=false;}
   showModal(){this.open=true;}
   close(){this.open=false;this.dispatchEvent(new Event('close'));}
   focus(){}
@@ -33,11 +35,13 @@ test('AI settings and runtime model switching preserve shared chat and independe
   const modelCalls=[];
   let injectConcurrentBenchmark=false;
   let topicMode='review';
+  let blockFetch=false, blockedSignal;
   mock('chrome',{storage:{local:{get:async keys=>structuredClone(keys==null?config:Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,config[key]]))),set:async changes=>{Object.assign(config,structuredClone(changes));}}},permissions:{contains:async()=>false,request:async request=>{requests.push(request);return true;}}});
   mock('fetch',async(url,options)=>{
     assert.ok(url==='https://api.openai.com/v1/chat/completions'||url==='https://api.openai.com/v1/models');
     assert.equal(options.headers.Authorization,'Bearer good-key');
     if(url.endsWith('/models'))return Response.json({data:[{id:'gpt-6-luna'},{id:'gpt-5.4-nano'}]});
+    if(blockFetch){blockedSignal=options.signal; await new Promise((_,reject)=>blockedSignal.addEventListener('abort',()=>reject(new DOMException('Aborted','AbortError')),{once:true}));}
     const request=JSON.parse(options.body);
     if(injectConcurrentBenchmark){
       injectConcurrentBenchmark=false;
@@ -70,6 +74,8 @@ test('AI settings and runtime model switching preserve shared chat and independe
   dialog.close();
   await workspace.open({id:'tweet'},'A sample tweet');
   const analyzer=find(body,node=>node.tagName==='dialog'&&node.open);
+  assert.equal(analyzer.modal, false); assert.ok(analyzer.classList.contains('ai-workspace'));
+  assert.ok(find(analyzer, node => node.textContent === 'Suggest topic')); assert.ok(find(analyzer, node => node.textContent === 'Chat'));
   const picker=find(analyzer,node=>node.attributes?.['aria-label']==='AI model');
   assert.ok(picker.children.some(option=>option.value.includes('gpt-5.4-nano')));
   find(analyzer,node=>node.textContent==='Analyze tweet').click();
@@ -127,12 +133,24 @@ test('AI settings and runtime model switching preserve shared chat and independe
   await wait(()=>config['ai:workspace:42']?.runs.length===1);
   find(tagging,node=>node.textContent==='Undo tag').click();
   await wait(()=>config['post:42'].topics.length===0);
+  await wait(()=>find(tagging,node=>node.textContent==='Tag removed.')); await wait(()=>!find(tagging,node=>node.textContent==='Analyze tweet').disabled);
   topicMode='new';
   find(tagging,node=>node.textContent==='Analyze tweet').click();
   await wait(()=>config['ai:workspace:42'].runs.length===2);
-  assert.deepEqual(config['post:42'].topics,[]);
-  find(tagging,node=>node.textContent==='Create & apply').click();
+  await wait(()=>!find(tagging,node=>node.textContent==='Analyze tweet').disabled);
   await wait(()=>config['post:42'].topics.includes('go → channels'));
   assert.ok(config['post-topics'].includes('go → channels'));
+  config['post:43']={id:'43',topics:[],posts:[{id:'43',text:'A second tweet'}]};
+  await workspace.open(config['post:43'], 'A second tweet', 'chat');
+  assert.ok(find(tagging,node=>node.textContent==='A second tweet'));
+  assert.ok(find(tagging,node=>node.textContent==='Send question'));
+  find(tagging,node=>node.textContent==='Analyze').click();
+  const oldRun=find(tagging,node=>node.textContent==='Analyze tweet');
+  blockFetch=true; oldRun.click();
+  await wait(()=>blockedSignal);
+  await workspace.open(config['post:42'], 'Go concurrency');
+  assert.ok(blockedSignal.aborted);
+  await wait(()=>!oldRun.disabled);
+  assert.ok(find(tagging,node=>node.textContent==='Go concurrency'));
 
 });

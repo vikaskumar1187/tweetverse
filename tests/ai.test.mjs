@@ -473,3 +473,15 @@ test('portable backup retains catalogue models from separate API accounts',async
   const backup=await exportBackup(storage,{targets:[],defaultId:''},{});
   assert.deepEqual(parseBackup(JSON.stringify(backup)).catalogues[scope].models.map(item=>item.id).sort(),['gpt-first','gpt-second']);
 });
+test('topic matching sees all existing paths and can reuse a low-ranked one', async () => {
+  const many = ['go', ...Array.from({length: 40}, (_, i) => `Topic ${i}`)];
+  const seen = [];
+  const result = await analyzeTweet({tweet: 'Go goroutines', paths: many, sender: async ({schemaName, prompt}) => {
+    seen.push(schemaName);
+    assert.ok(prompt.includes('Topic 39'));
+    return schemaName === 'analysis' ? output(proposal) : JSON.stringify({decision: 'reuse', topicId: 'Topic 39', name: '', parentId: '', reason: 'Matches'});
+    }});
+    assert.deepEqual(seen, ['analysis', 'topic_resolution']);
+    assert.equal(result.resolution.topicId, 'Topic 39');
+    });
+test('new topic resolution preserves the parent', async () => { const result = await analyzeTweet({tweet: 'Go goroutines', paths, sender: async ({schemaName}) => schemaName === 'analysis' ? output(proposal) : JSON.stringify({decision: 'create', topicId: '', name: 'Goroutines', parentId: 'go', reason: 'New'})}); assert.equal(result.resolution.decision, 'create'); assert.equal(result.resolution.parentId, 'go'); });

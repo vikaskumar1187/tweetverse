@@ -109,6 +109,7 @@ function changeTopic(recordId, path, {parent, undo, signal, replace} = {}) {
 export function createAiWorkspace(getPaths) {
   const settingsPanel = panel('ai-settings-title', 'AI Providers');
   const analyzer = panel('ai-analysis-title', 'Tweet workspace');
+  analyzer.dialog.classList.add('ai-workspace');
   const benchmarkPanel = panel('ai-benchmark-title', 'Compare models');
   const benchmark = createBenchmark({...benchmarkPanel, load, api, button, field, status});
   let settingsVersion = 0;
@@ -613,7 +614,7 @@ export function createAiWorkspace(getPaths) {
       try { await save(current => { current.autoTag = preference.checked; }); }
       catch (error) { feedback.textContent = error.message; }
     });
-    sidebar.append(field('Automatically apply existing topics', preference));
+    sidebar.append(field('Automatically apply suggested topics', preference));
     if (!config.targets.length) editor.prepend(el('p', 'Choose a provider and enter a key, import a configuration file, or connect a local Ollama model.', 'muted'));
     layout.append(sidebar, editor);
     body.replaceChildren(layout);
@@ -624,7 +625,7 @@ export function createAiWorkspace(getPaths) {
   }
 
   async function open(record, tweet, initialMode = 'analysis') {
-    if(analyzer.dialog.open||opening||active)return;
+    if(opening)return; active?.abort();
     opening=true;
     try {
     const {config, keys} = await load();
@@ -966,6 +967,7 @@ export function createAiWorkspace(getPaths) {
         feedback.textContent = outcome.resolutionError ? 'Topic check needs your review · ' + outcome.resolutionError : 'Complete · ' + selected.displayName;
         showTopics(outcome);
         if (autoTag && resolution.decision === 'reuse') await apply(resolution.topicId, {signal});
+        else if (autoTag && resolution.decision === 'create') await apply(childPath(resolution.parentId, resolution.name), {parent: resolution.parentId, signal});
 
       } catch (error) {
         runError=signal.aborted?'Canceled':error.message;
@@ -1057,7 +1059,7 @@ export function createAiWorkspace(getPaths) {
     analyzer.body.replaceChildren(el('p', tweet, 'ai-tweet'), tabs, toolbar,
       el('small', 'Analyze sends this tweet and relevant topic paths to your selected provider.', 'muted'),
       feedback, metrics, preview, result, conversation, composer, topic, applied, historyPanel);
-    analyzer.dialog.showModal();
+    analyzer.dialog.show();
     } finally {opening=false;}
   }
   return {settings: showSettings, open, benchmark: () => benchmark().catch(error => { benchmarkPanel.body.replaceChildren(el('p', error.message)); if (!benchmarkPanel.dialog.open) benchmarkPanel.dialog.showModal(); })};

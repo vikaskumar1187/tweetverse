@@ -405,3 +405,10 @@ dialog::backdrop { background: #172b2690; }
 .account-category-editor > span { font-size: .87rem; font-weight: 650; }
 .account-category-editor details { font-size: .85rem; }
 #account-selected-categories:empty::before { content: 'No categories selected'; color: var(--quiet); font-size: .85rem; }
+/* Keep tweet actions beside the feed without blocking it. */
+.ai-workspace[open] { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(420px, 100vw); height: 100dvh; max-width: none; max-height: none; overflow-y: auto; border-radius: 0; z-index: 10; box-shadow: -8px 0 28px #0002; }
+.ai-workspace .ai-body, .ai-workspace .ai-header { padding: 16px; }
+@media (min-width: 900px) {
+.ai-workspace[open] { width: min(420px, 40vw); }
+body:has(.ai-workspace[open]) .dashboard { max-width: none; margin-left: 0; margin-right: min(420px, 40vw); }
+}
