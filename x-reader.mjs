@@ -2,9 +2,68 @@ import {extensionApi} from './webextension.mjs';
 import {mergePost, postLink} from './catalog.mjs';
 
 // Chrome serializes this function into the active tab.
-export function readRenderedPosts(inspect = false) {
+export function readRenderedPosts(inspect = false, bookmarks = false) {
+  // /i/history is shared with Likes. Verify the active tab in the same DOM
+  // snapshot as the articles. Never infer selection from the URL or heading.
+  let container = document;
+  let bookmarkView;
+  let sharedView = false;
+
+  function visible(node) {
+    return node.getClientRects().length > 0 &&
+      node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+  }
+
+  function selectedPanel(main, tab, tabs) {
+    // Never scan all of main on a shared route, even if only one timeline looks visible.
+    const controls = tab.getAttribute('aria-controls');
+    if (tab.id && document.querySelectorAll('#' + CSS.escape(tab.id)).length !== 1) return null;
+    const reverse = [...main.querySelectorAll('[role="tabpanel"][aria-labelledby]')]
+      .filter(panel => tab.id && panel.getAttribute('aria-labelledby') === tab.id);
+    if (controls !== null && !/^\S+$/.test(controls)) return null;
+    const linked = controls === null ? reverse : document.querySelectorAll('#' + CSS.escape(controls));
+    if (linked.length !== 1 || !main.contains(linked[0]) ||
+        reverse.some(panel => panel !== linked[0])) return null;
+
+    const panel = linked[0];
+    if (panel.contains(tab) || panel.querySelector('[role="tabpanel"]') ||
+        panel.closest('[hidden], [aria-hidden="true"], [inert]') || !visible(panel)) return null;
+    if (panel.hasAttribute('aria-labelledby') &&
+        (!tab.id || panel.getAttribute('aria-labelledby') !== tab.id)) return null;
+    if (panel.id && tabs.some(other => other !== tab &&
+        other.getAttribute('aria-controls')?.split(/\s+/).includes(panel.id))) return null;
+    return panel;
+  }
+
+  if (bookmarks) {
+    const main = document.querySelector('main');
+    const tabs = [...(main?.querySelectorAll('[role="tab"]') ?? [])]
+      .filter(tab => !tab.closest('article, [data-testid="tweet"], [hidden], [aria-hidden="true"]'));
+    const selected = tabs.filter(tab => tab.getAttribute('aria-selected') === 'true');
+    const tab = selected[0];
+    // X duplicates the label in an aria-hidden layout span.
+    const label = tab?.cloneNode(true);
+    label?.querySelectorAll('[aria-hidden="true"], [hidden]').forEach(node => node.remove());
+    const accessibleName = tab?.getAttribute('aria-label')?.trim();
+    const selectedBookmarks = selected.length === 1 &&
+      /^bookmarks$/i.test(label.textContent.trim()) &&
+      (!accessibleName || /^bookmarks$/i.test(accessibleName)) &&
+      visible(tab);
+    const legacy = /^\/i\/bookmarks\/?$/i.test(location.pathname) && !tabs.length;
+    sharedView = !legacy;
+    container = legacy ? main : selectedBookmarks ? selectedPanel(main, tab, tabs) : null;
+    bookmarkView = location.origin === 'https://x.com' && Boolean(container);
+    if (!bookmarkView) container = null;
+  }
   const articleSelector = '[data-testid="tweet"], [role="article"][data-href], article';
-  const articles = [...document.querySelectorAll(articleSelector)];
+  const articles = [...(container?.querySelectorAll(articleSelector) ?? [])].filter(article => {
+    if (!bookmarks) return true;
+    if (article.closest('[hidden], [aria-hidden="true"], [inert]') || !visible(article)) return false;
+    if (!sharedView) return true;
+    const rect = article.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.left < innerWidth &&
+      rect.bottom > 0 && rect.top < innerHeight;
+  });
   const posts = articles.map(article => {
     const own = node => node.closest(articleSelector) === article;
     const timestamp = [...article.querySelectorAll('time')].find(own);
@@ -56,6 +115,7 @@ export function readRenderedPosts(inspect = false) {
   return {
     path,
     posts,owner,
+    ...(bookmarks ? {bookmarkView} : {}),
     articleCount: articles.length,
     signIn: /^\/(?:login|i\/flow\/(?:login|signup))(?:\/|$)/i.test(path)
       || Boolean(main?.querySelector('input[autocomplete="username"], input[name="password"]')),
@@ -117,6 +177,22 @@ function pageKey(url) {
   }
 }
 
+function matchesSource(path, wantedPath, collection) {
+  return path === wantedPath || (collection?.kind === 'bookmarks' &&
+    wantedPath === '/i/bookmarks' && path === '/i/history');
+}
+
+function readerArgs(collection) {
+  if (collection?.kind === 'bookmarks') return [true, true];
+  return [collection?.kind === 'identity' ? 'identity' : true];
+}
+
+function verifiedView(snapshot, path, collection) {
+  if (snapshot?.path?.toLowerCase().replace(/\/$/, '') !== path) return false;
+  if (collection?.kind !== 'bookmarks') return true;
+  return path === '/i/history' ? snapshot.bookmarkView === true : snapshot.bookmarkView !== false;
+}
+
 class TimelineUnavailable extends Error {}
 
 export class XSignInRequired extends Error {
@@ -137,18 +213,18 @@ async function readTimeline(api, tab, wantedPath, timeout, collection, detailId)
       throw new XSignInRequired();
     }
     // X can already display a timeline while the tab is still loading other resources.
-    if (currentPath) {
+    if (currentPath && (collection?.kind !== 'bookmarks' || matchesSource(currentPath, wantedPath, collection))) {
       let snapshot;
       try {
         const [frame] = await api.scripting.executeScript({
-          target: {tabId: tab.id}, func: collection?.kind==='identity'||collection?.kind==='following'?readRenderedFollowing:readRenderedPosts, args: [collection?.kind==='identity'?'identity':true], injectImmediately: true
+          target: {tabId: tab.id}, func: collection?.kind==='identity'||collection?.kind==='following'?readRenderedFollowing:readRenderedPosts, args: readerArgs(collection), injectImmediately: true
         });
         snapshot = frame?.result;
       } catch {
         // The tab may be navigating while Chrome or Firefox injects the reader.
       }
       if (snapshot?.signIn) throw new XSignInRequired();
-      if (snapshot?.path?.toLowerCase().replace(/\/$/, '') === wantedPath) {
+      if (verifiedView(snapshot, collection?.kind === 'bookmarks' ? currentPath : wantedPath, collection)) {
         lastSnapshot = snapshot;
         if(collection?.owner&&snapshot.owner&&snapshot.owner!==collection.owner)throw Error('The signed-in X account changed. Open X and retry.');
         const posts = collection?.kind==='identity'||collection?.kind==='following'?normalizeFollowing(snapshot.posts):normalizePosts(snapshot.posts);
@@ -165,7 +241,11 @@ async function readTimeline(api, tab, wantedPath, timeout, collection, detailId)
     throw new TimelineUnavailable('Cannot verify which X account owns this timeline. Wait for the profile link to load and retry.');
   if (lastSnapshot?.notice) throw new Error(`X says: ${lastSnapshot.notice}`);
   if (lastSnapshot?.articleCount) throw new Error('X displayed posts, but Tweetverse could not read their links.');
-  if (pageKey(navigation) && pageKey(navigation) !== wantedPath) {
+  if (collection?.kind === 'bookmarks' && !lastSnapshot &&
+      matchesSource(pageKey(navigation), wantedPath, collection)) {
+    throw new TimelineUnavailable('Could not verify the selected Bookmarks view. Select Bookmarks, wait for it to load and retry.');
+  }
+  if (pageKey(navigation) && !matchesSource(pageKey(navigation), wantedPath, collection)) {
     throw new Error('X redirected away from this source. Check the saved handle and try again.');
   }
   throw new TimelineUnavailable('X did not display a timeline during refresh. Try refreshing again in a moment.');
@@ -287,7 +367,9 @@ export async function readPage(url, timeout = 30000, collection, detailId) {
     const result = await collectTimelineResult(initial.posts, async idle => {
       try {
         const current = await api.tabs.get(worker.id);
-        if (pageKey(current.url) !== wantedPath) return {reason:'timeline-redirected'};
+        const path = pageKey(current.url);
+        if (/^\/(?:login|i\/flow\/(?:login|signup))(?:\/|$)/i.test(path)) return {reason:'sign-in-required'};
+        if (!matchesSource(path, wantedPath, collection)) return {reason:'timeline-redirected'};
         // A background timeline can render its first batch but stall on pagination.
         if (idle === 3 && !current.active && !activatedForScroll && !collection.backgroundOnly) {
           await api.tabs.update(worker.id, {active: true});
@@ -300,14 +382,14 @@ export async function readPage(url, timeout = 30000, collection, detailId) {
               window.scrollBy({top: Math.max(250, window.innerHeight * 0.72), behavior: 'instant'});
             }
           },
-          args: [wantedPath]
+          args: [path]
         });
         await new Promise(resolve => setTimeout(resolve, idle > 0 ? Math.min(3200,1000+idle*300) : 850));
         const [frame] = await api.scripting.executeScript({
-          target: {tabId: worker.id}, func: collection.kind==='following'||collection.kind==='identity'?readRenderedFollowing:readRenderedPosts, args: [collection.kind==='identity'?'identity':true]
+          target: {tabId: worker.id}, func: collection.kind==='following'||collection.kind==='identity'?readRenderedFollowing:readRenderedPosts, args: readerArgs(collection)
         });
         if(frame?.result?.signIn)return {reason:'sign-in-required'};
-        if(frame?.result?.path?.toLowerCase().replace(/\/$/, '')!==wantedPath)return {reason:'timeline-redirected'};
+        if(!verifiedView(frame?.result, path, collection))return {reason:'timeline-redirected'};
         if(initial.owner&&frame.result.owner&&frame.result.owner!==initial.owner)return {reason:'account-changed'};
         if(collection.requireOwner&&!frame.result.owner)return {reason:'account-unverified'};
         return collection.kind==='following'||collection.kind==='identity'?normalizeFollowing(frame.result.posts):normalizePosts(frame.result.posts);
