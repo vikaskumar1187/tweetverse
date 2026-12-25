@@ -6,7 +6,23 @@ import {validateTarget} from '../ai-config.mjs';
 import {requestFor} from '../ai-stream.mjs';
 import {listModels} from '../ai-models.mjs';
 
-export function createAiBridge(env = process.env, fetcher = fetch) {
+let confirming=false;
+async function confirmExport(origin,names,signal){
+  if(confirming||!process.stdin.isTTY||!process.stdout.isTTY)return false;
+  confirming=true;
+  try{
+    const {createInterface}=await import('node:readline/promises');
+    const terminal=createInterface({input:process.stdin,output:process.stdout});
+    try{
+      const answer=await terminal.question(
+        'Allow '+origin+' to copy '+names.join(', ')+' into a private provider backup? Only if you requested this, type EXPORT: ',
+        {signal:AbortSignal.any([signal,AbortSignal.timeout(60000)])});
+      return answer==='EXPORT';
+    }catch{return false;}finally{terminal.close();}
+  }finally{confirming=false;}
+}
+
+export function createAiBridge(env = process.env, fetcher = fetch, approve=confirmExport) {
   return async (request, response, send) => {
     const token = env.TWEETVERSE_AI_BRIDGE_TOKEN;
     const auth = request.headers.authorization ?? '';
@@ -32,6 +48,17 @@ export function createAiBridge(env = process.env, fetcher = fetch) {
       let input;
       try{input=JSON.parse(Buffer.concat(chunks).toString());}catch{return send(400,{error:'Invalid AI request JSON.'});}
       if(!input||typeof input!=='object'||Array.isArray(input))return send(400,{error:'Invalid AI request object.'});
+      if(new URL(request.url,'http://127.0.0.1:43127').pathname==='/ai/backup-keys'){
+        const {origin}=request.headers;
+        if(!/^(chrome|moz)-extension:\/\/[a-z0-9-]+$/i.test(origin))return send(403,{error:'Extension required.'});
+        const list=input.providers;
+        if(!Array.isArray(list)||!list.length||list.length>3||!list.every(p=>typeof p==='string'&&Object.hasOwn(environmentNames,p)))
+          return send(400,{error:'Unsupported backup provider.'});
+        const names=list.map(p=>environmentNames[p]);
+        if(names.some(name=>!validSecret(env[name])))return send(409,{error:'Missing provider key.'});
+        if(!await approve(origin,names,controller.signal))return send(412,{error:'Export not approved.'});
+        return send(200,{keys:Object.fromEntries(list.map(p=>[p,env[environmentNames[p]]]))});
+      }
       if (new URL(request.url,'http://127.0.0.1:43127').pathname === '/ai/models') {
         if (!Object.hasOwn(environmentNames, input.provider)) return send(400,{error:'Unsupported provider.'});
         const key=env[environmentNames[input.provider]];

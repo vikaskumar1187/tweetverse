@@ -1,4 +1,4 @@
-# Tweetverse 1.31.1
+# Tweetverse 1.31.2
 
 A personal X knowledge library for collecting, organizing and rediscovering posts and bookmarks. See the [product vision and change review](PRODUCT-VISION.md).
 
@@ -41,10 +41,10 @@ Run `node companion/server.mjs` in the repository with your existing environment
 
 | Download | Browser API keys and pairing token | System environment keys |
 |---|---|---|
-| Plain JSON | Readable by anyone with the file, requires confirmation | Variable names only |
-| Encrypted JSON | Included under your backup password | Variable names only |
+| Plain JSON | Readable by anyone with the file, requires confirmation | Included after Terminal approval |
+| Encrypted JSON | Included under your backup password | Included after Terminal approval |
 
-Keep private backups out of Git and shared folders. Restoring on another computer requires the same provider environment variables. Update pairing if that companion has a different token.
+Keep private backups out of Git and shared folders. For Mac keys restart node companion/server.mjs in Terminal and type EXPORT when prompted during backup. Restored models use browser keys directly. Older backups still require their original variables. Update pairing if that companion has a different token.
 
 ## Assignment — Session 2 measured results
 
@@ -251,7 +251,7 @@ Use AI Providers → Import & export → Export as → Plain JSON before removin
 
 ## 1.18.0 — Encrypted credential backup
 
-AI Providers → Import & export → Export as creates a password-protected JSON file containing saved models, default model, auto-tag preference, catalogues, locally stored cloud API credentials and the optional local pairing token. Encryption uses AES-256-GCM with a random salt, random IV and PBKDF2-SHA256 with 600,000 iterations. Keep the password separately. Restore a backup → select the encrypted file → enter password → Unlock & preview → Import models. Wrong passwords and altered ciphertext are rejected. Keys are never shown in the preview. Environment-variable keys remain in the system environment and are not exportable by the browser; their references are preserved. Current plain JSON exports include browser credentials after confirmation.
+AI Providers → Import & export → Export as creates a password-protected JSON file containing saved models, default model, auto-tag preference, catalogues, locally stored cloud API credentials and the optional local pairing token. Encryption uses AES-256-GCM with a random salt, random IV and PBKDF2-SHA256 with 600,000 iterations. Keep the password separately. Restore a backup → select the encrypted file → enter password → Unlock & preview → Import models. Wrong passwords and altered ciphertext are rejected. Keys are never shown in the preview. Older exports preserved only environment references. Current plain JSON exports include browser credentials after confirmation.
 
 ## 1.19.0 — Per-tweet AI history and same-provider comparisons
 

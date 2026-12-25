@@ -126,7 +126,7 @@ export function createCompanion(latest, database, searchAccounts, discovery, {co
     } catch {
       return send(400, {error: 'Invalid request target.'});
     }
-    if (['/ai/stream','/ai/models','/ai/status'].includes(url.pathname)) return aiBridge(request, response, send);
+    if (['/ai/stream','/ai/models','/ai/status','/ai/backup-keys'].includes(url.pathname)) return aiBridge(request, response, send);
     if (request.headers['x-tweetverse'] !== 'public-feed') {
       return send(403, {error: 'Open Tweetverse to refresh.'});
     }

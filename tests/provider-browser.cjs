@@ -69,6 +69,7 @@ const server=http.createServer(async(req,res)=>{
     await page.route('http://127.0.0.1:43127/ai/**',route=>{
       const request=route.request();
       if(request.headers().authorization!=='Bearer '+pairing)return route.fulfill({status:403,json:{}});
+      if(request.url().endsWith('/backup-keys'))return route.fulfill({json:{keys:{openai:'fake-portable-key'}}});
       if(request.url().endsWith('/status'))return route.fulfill({json:{available:{openai:true,gemini:false,openrouter:false}}});
       if(request.url().endsWith('/models'))return route.fulfill({json:{models:[{id:'gpt-4.1-mini',name:'Demo OpenAI'}]}});
       return route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify({status:'ok'})}}]})+'\n\n'});
@@ -118,6 +119,18 @@ const server=http.createServer(async(req,res)=>{
     await inside('Test & save');
     await dialog.getByText(/Saved · Last tested/).waitFor();
     console.log('PASS rejected bad pairing, paired with simulated companion and saved cloud model');
+    await inside('Import & export');
+    await dialog.getByLabel('Export as').selectOption('plain');
+    page.once('dialog',d=>d.accept());
+    const [privateFile]=await Promise.all([page.waitForEvent('download'),inside('Download plain JSON')]);
+    const backup=JSON.parse(fs.readFileSync(await privateFile.path(),'utf8'));
+    assert.equal(backup.targets[0].apiKey,'fake-portable-key');
+    assert.equal(backup.targets[0].apiKeyEnv,undefined);
+    await dialog.getByLabel('Restore from').selectOption('plain');
+    await dialog.locator('input[type=file]').setInputFiles({name:'private.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
+    await dialog.getByText(/API key included/).first().waitFor();
+    assert.ok(!(await dialog.innerText()).includes('fake-portable-key'));
+    console.log('PASS approved portable API key export and masked preview');
     await inside('Connections');
     for(const [start,url,model] of [['Local server',local,'local:a'],['Custom provider',local+'/v1','custom-a']]){
       await inside(start);

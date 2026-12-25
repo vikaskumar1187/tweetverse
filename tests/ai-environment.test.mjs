@@ -43,3 +43,41 @@ test('backup choices round-trip with explicit browser secrets only and no enviro
     assert.equal(restored.config.autoTag,false);
   }
 });
+
+test('only approved configured environment keys survive a fresh direct restore in both formats',async()=>{
+  const {portableProviders}=await import('../ai-environment.mjs');
+  const {applyImport}=await import('../ai-import.mjs');
+  const {credentialFor}=await import('../ai-credentials.mjs');
+  let allow=false;
+  const bridge=createAiBridge(env,()=>assert.fail('no upstream'),async(origin,names)=>{
+    assert.deepEqual(names,['OPENAI_API_KEY']);
+    return allow;
+  });
+  const fetcher=async(url,options)=>{
+    const request={url,method:'POST',headers:{...Object.fromEntries(new Headers(options.headers)),origin:'chrome-extension://test'},
+      async *[Symbol.asyncIterator](){yield Buffer.from(options.body);}};
+    return bridge(request,{on(){}},(status,data)=>Response.json(data,{status}));
+  };
+  const state={config:{defaultId:'cloud',targets:[
+    {id:'cloud',provider:'openai',displayName:'My OpenAI',model:'gpt-4.1-mini',credentialSource:'environment'},
+    {id:'other',provider:'gemini',displayName:'Gemini',model:'gemini-2.5-flash'}
+  ]},keys:{'bridge-token':token,other:'sample-direct-key'}};
+  await assert.rejects(portableProviders(state,{},fetcher),/cancelled/);
+  allow=true;
+  const {config,keys}=await portableProviders(state,{},fetcher);
+  assert.equal(state.keys.cloud,undefined);
+  assert.equal(state.config.targets[0].credentialSource,'environment');
+  const storage={get:async()=>({})}, password='test portable password';
+  const plain=await exportWithCredentials(storage,config,keys);
+  assert.ok(!JSON.stringify(plain).includes(env.OTHER_SECRET));
+  const encrypted=await exportEncryptedBackup(storage,config,keys,password);
+  assert.ok(!JSON.stringify(encrypted).includes(env.OPENAI_API_KEY));
+  for(const backup of [parseBackup(JSON.stringify(plain)),await decryptBackup(encrypted,password)]){
+    const restored={targets:[]},credentials={};
+    applyImport(restored,credentials,backup.config,true);
+    assert.equal(restored.defaultId,'cloud');
+    assert.equal(restored.targets[0].credentialSource,undefined);
+    assert.equal(credentialFor(restored.targets[0],credentials),env.OPENAI_API_KEY);
+    assert.equal(credentialFor(restored.targets[1],credentials),state.keys.other);
+  }
+});

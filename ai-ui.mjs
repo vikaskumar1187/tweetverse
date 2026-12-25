@@ -1,5 +1,5 @@
 import {moreModels} from './ai-more-models.mjs';
-import {checkEnvironment} from './ai-environment.mjs';
+import {checkEnvironment,portableProviders} from './ai-environment.mjs';
 import {openCurator} from './curator-ui.mjs';
 import {createRunTrace,downloadEvidence} from './ai-run-trace.mjs';
 import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
@@ -232,7 +232,7 @@ export function createAiWorkspace(getPaths) {
           importPreview.append(el('p','Backup verified · No changes made yet.','ai-applied'),
             el('p',imported.targets.length+' models · '+Object.keys(backup.catalogues).length+' catalogues · '+Object.keys(imported.keys).length+' browser keys'),
             el('p','Default model · '+(selectedModel?.displayName??'None selected')));
-          if(envCount)importPreview.append(el('p',envCount+' environment models. '+(backup.bridgeToken?'Pairing token included.':keys['bridge-token']?'Your current companion pairing will be used.':'Pair the companion after restoring.')));
+          if(envCount)importPreview.append(el('p',envCount+' environment models reference your Mac. Their API keys are absent from this older backup. '+(backup.bridgeToken?'Pairing token included.':keys['bridge-token']?'Your current companion pairing will be used.':'Pair the companion after restoring.')));
           if(missing)importPreview.append(el('p',missing+' models will need an API key on this installation.'));
           if(!backup.encrypted && (backup.bridgeToken||Object.keys(imported.keys).length))importPreview.append(el('p','This file contains unencrypted credentials. Keep it private.'));
         }
@@ -241,7 +241,7 @@ export function createAiWorkspace(getPaths) {
           const row = el('li');
           if(backup){
             row.append(el('strong',target.displayName),el('small',' · '+providerLabel(target)+' · '+target.model+
-              (target.credentialSource==='environment'?' · '+environmentNames[target.provider]:'')));
+              (target.credentialSource==='environment'?' · Mac reference only · '+environmentNames[target.provider]:imported.keys[target.id]?' · API key included':keyOptional(target)?' · No key required':' · API key missing')));
             list.append(row);
             continue;
           }
@@ -311,11 +311,11 @@ export function createAiWorkspace(getPaths) {
     const formats=el('section','','provider-box');
     const exportFormat=formatPicker();
     const plain=el('section','','provider-box');
-    plain.append(el('h3','Plain JSON'),el('p','No password. Anyone with this file can read the browser-stored API keys and pairing token. Keep it private.'),
+    plain.append(el('h3','Plain JSON'),el('p','No password. Anyone with this file can read the API keys and pairing token. Keep it private.'),
       button('Download plain JSON',async()=>{
         try{
-          if(!window.confirm('Export browser API keys and the pairing token in readable plain text?'))return;
-          const current=await load();
+          if(!window.confirm('Export all configured API keys and the pairing token in readable plain text?'))return;
+          const current=await portableProviders(await load(),exportStatus);
           const backup=await exportWithCredentials(storage,current.config,current.keys);
           downloadEvidence('tweetverse-ai-plain-PRIVATE.json',backup);
           exportStatus.textContent='Plain JSON exported. Store this file privately.';
@@ -327,14 +327,14 @@ export function createAiWorkspace(getPaths) {
     const confirmPassword=input('password');
     backupPassword.autocomplete=confirmPassword.autocomplete='new-password';
     const backupStatus=status();
-    protectedBackup.append(el('p','Includes settings, models, catalogues, browser keys and pairing token. Keep the password to restore it.','muted'),
+    protectedBackup.append(el('p','Includes settings, models, catalogues, API keys and pairing token. Keep the password to restore it.','muted'),
       field('Backup password (12+ characters)',backupPassword),field('Confirm password',confirmPassword),
       button('Download encrypted backup',async event=>{
         const control=event.currentTarget;
         control.disabled=true;
         try{
           if(backupPassword.value!==confirmPassword.value)throw Error('Passwords do not match.');
-          const {config,keys}=await load();
+          const {config,keys}=await portableProviders(await load(),backupStatus);
           const backup=await exportEncryptedBackup(storage,config,keys,backupPassword.value);
           const url=URL.createObjectURL(new Blob([JSON.stringify(backup,null,2)],{type:'application/json'}));
           const link=el('a');link.href=url;link.download='tweetverse-ai-encrypted-backup.json';link.click();
@@ -355,7 +355,7 @@ export function createAiWorkspace(getPaths) {
     backups.append(el('h3',freshInstall?'Restore AI settings':'Before uninstalling Tweetverse'),
       el('p',freshInstall?'Select your backup, review the preview and restore your saved providers.':'Choose a format and download your backup. Preview the file under Restore AI settings before uninstalling. Cancel the preview to leave your settings unchanged.'));
     if(freshInstall)backups.append(importer);
-    backups.append(el('p','Environment keys stay on your computer. Backups keep their variable names. These files cover AI Providers only.','muted'),formats);
+    backups.append(el('p','Both formats include saved API keys. For Mac environment keys, approve once in the companion Terminal. Restored keys are stored in this browser for direct use. Only AI Providers are backed up.','muted'),formats);
     if(!freshInstall)backups.append(importer);
     const bridge = el('details', '', 'ai-import');
     bridge.append(el('summary', keys['bridge-token']?'Manage pairing':'Pair this browser'));

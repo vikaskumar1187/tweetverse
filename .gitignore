@@ -9,3 +9,7 @@ node_modules/
 *.zip
 *.mov
 *.mp4
+
+tweetverse-ai-plain-PRIVATE*.json
+tweetverse-ai-encrypted-backup*.json
+tweetverse-agent-*.json
