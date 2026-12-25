@@ -42,6 +42,16 @@ const server=http.createServer(async(req,res)=>{
     ];
     content=JSON.stringify({purpose:'Review bookmarks',action:steps[input.step-1]});
   }
+  if(text.includes('Review the captured thread')){
+    const input=JSON.parse(text.split('\nReturn only JSON matching this schema:')[0]);
+    const steps=[
+      {name:'search_tweets',query:'weather',author:'',since:'',through:''},
+      {name:'get_tweet_thread',id:'300'},
+      {name:'check_saved_tweets',ids:['300']},
+      {name:'finish',summary:'Captured thread verified',picks:[{id:'300',topic:'',reason:'Stored continuation'}]}
+    ];
+    content=JSON.stringify({purpose:'Inspect saved thread',action:steps[input.step-1]});
+  }
   if(req.url==='/api/chat')return res.end(JSON.stringify({message:{content},done:true})+'\n');
   res.end('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\ndata: [DONE]\n\n');
 });
@@ -63,7 +73,37 @@ const server=http.createServer(async(req,res)=>{
       if(request.url().endsWith('/models'))return route.fulfill({json:{models:[{id:'gpt-4.1-mini',name:'Demo OpenAI'}]}});
       return route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify({status:'ok'})}}]})+'\n\n'});
     });
+    // Emulate the active tab boundary only. Run the actual reader on rendered markup.
+    const popup=await ctx.newPage();
+    popup.setDefaultTimeout(5000);
+    await popup.addInitScript(()=>{
+      chrome.tabs.query=async()=>[{id:1,url:'https://x.com/sample/status/300'}];
+      chrome.scripting.executeScript=async({func})=>{
+        const fixture=document.createElement('section');
+        fixture.innerHTML=['Weather tools','Stored continuation'].map((body,index)=>
+          '<article data-href="/sample/status/'+(300+index)+'"><div data-testid="tweetText">'+body+'</div></article>').join('');
+        document.body.append(fixture);
+        try{return [{result:func()}];}finally{fixture.remove();}
+      };
+    });
+    await popup.goto('chrome-extension://'+id+'/capture.html');
+    await popup.locator('#choices input').nth(1).check();
+    await popup.locator('[name=topics]').fill('weather');
+    await popup.locator('[name=note]').fill('Keep this note');
+    await popup.getByText('Save to shelf').click();
+    await popup.getByText('Saved 2 posts.').waitFor();
+    await popup.close();
     await page.goto('chrome-extension://'+id+'/shelf.html');
+    await click('My Feed');
+    await page.locator('#query').fill('weather');
+    await page.getByText('✦ Analyze',{exact:true}).first().waitFor();
+    await page.reload();
+    await click('My Feed');
+    const stored=await page.evaluate(async()=>(await chrome.storage.local.get('post:300'))['post:300']);
+    assert.equal(stored.note,'Keep this note');
+    assert.deepEqual(stored.topics,['weather']);
+    assert.deepEqual(stored.posts.map(p=>p.id),['300','301']);
+    console.log('PASS popup reader, thread capture, My Feed, search, notes and reload');
     await click('Curate with AI');
     await click('Set up AI provider');
     const dialog=page.locator('dialog[open]').first();
@@ -135,6 +175,7 @@ const server=http.createServer(async(req,res)=>{
     const history=dialog.locator('.agent-history');
     await history.getByText('Export full log',{exact:true}).first().waitFor({state:'attached'});
     await history.locator('div > details').first().locator('summary').first().click();
+    await history.getByText(/Transcript verified/).first().waitFor();
     await history.getByText('Your decisions',{exact:true}).waitFor();
     page.once('dialog',d=>d.accept());
     const [download]=await Promise.all([page.waitForEvent('download'),history.getByText('Export full log',{exact:true}).first().click()]);
@@ -158,11 +199,30 @@ const server=http.createServer(async(req,res)=>{
     assert.equal(records.length,2);
     assert.ok(records.every(record=>record.cases.length===6 && record.cases.every(item=>!item.error)));
     await inside('Close');
-    await page.evaluate(async()=>{
-      const post={id:'300',url:'https://x.com/sample/status/300',handle:'sample',text:'Example for model switching',date:new Date().toISOString()};
-      await chrome.storage.local.set({'post:300':{...post,posts:[post],topics:[],disposition:'liked'}});
-    });
     await click('My Feed');
+    await click('Curate with AI');
+    await dialog.getByLabel('Research goal').fill('Review the captured thread');
+    await inside('Run agent');
+    await dialog.getByText('Captured thread verified',{exact:true}).first().waitFor();
+    page.once('dialog',d=>d.accept());
+    await dialog.getByText(/Transcript verified/).first().waitFor();
+    const [file]=await Promise.all([page.waitForEvent('download'),inside('Export agent log')]);
+    const saved=JSON.parse(fs.readFileSync(await file.path(),'utf8'));
+    assert.equal(saved.log[1].result.parts[1].text,'Stored continuation');
+    assert.equal(saved.metrics.successful,3);
+    assert.deepEqual(saved.answer,saved.log.at(-1).result);
+    for(const [index,step] of saved.log.entries()){
+      const prompt=JSON.parse(step.prompt);
+      assert.equal(prompt.goal,saved.goal);
+      assert.equal(prompt.history.length,index);
+      prompt.history.forEach((prev,j)=>{
+        assert.equal(prev.response,saved.log[j].response);
+        assert.deepEqual(prev.call,saved.log[j].call);
+        assert.deepEqual(prev.result,saved.log[j].result);
+      });
+    }
+    console.log('PASS captured thread → agent → complete downloaded transcript');
+    await inside('Close');
     await click('✦ Analyze');
     for(const [tab,action,model] of [['Analyze','Analyze tweet','local:b'],['Chat','Send question','custom-b'],['Suggest topic','Find suggested topics','local:a']]){
       await inside(tab);

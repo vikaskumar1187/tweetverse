@@ -1,4 +1,4 @@
-# Tweetverse 1.31.0
+# Tweetverse 1.31.1
 
 A personal X knowledge library for collecting, organizing and rediscovering posts and bookmarks. See the [product vision and change review](PRODUCT-VISION.md).
 

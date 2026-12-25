@@ -64,9 +64,34 @@ export async function agentHistory(storage){
   const entries=await storageSnapshot(storage,key=>key.startsWith(agentPrefix));
   return Object.values(entries).sort((a,b)=>b.startedAt.localeCompare(a.startedAt));
 }
+// Check transcript continuity independently of tool success or recommendation quality.
+export function transcriptComplete(run){
+  const {log,answer,goal}=run;
+  if(run.status!=='Completed'||!goal||!answer||!Array.isArray(log)||log.length<2)return false;
+  // Chrome storage may return object properties in a different order.
+  const same=(a,b)=>a===b||Boolean(a&&b&&typeof a==='object'&&typeof b==='object'&&
+    Array.isArray(a)===Array.isArray(b)&&Object.keys(a).length===Object.keys(b).length&&
+    Object.keys(a).every(key=>Object.hasOwn(b,key)&&same(a[key],b[key])));
+  try{
+    return log.at(-1).call.name==='finish'&&same(answer,log.at(-1).result)&&
+      log.some(e=>e.toolStarted&&e.call.name!=='finish'&&!e.result.error)&&
+      log.every((entry,i)=>{
+        const {history,step,goal:requestGoal}=JSON.parse(entry.prompt);
+        return entry.step===i+1&&step===entry.step&&requestGoal===goal&&
+          entry.response!==undefined&&entry.result&&entry.callId&&entry.responseSchema&&
+          (entry.result.error||same(JSON.parse(entry.response).action,entry.call))&&
+          Array.isArray(history)&&history.length===i&&history.every((previous,j)=>
+            previous.callId===log[j].callId&&previous.response===log[j].response&&
+            same(previous.call,log[j].call)&&same(previous.result,log[j].result));
+      });
+  }catch{return false;}
+}
 export function scorecard(run){
   const card=el('div','','agent-score');
   card.append(el('strong',summary(run)));
+  if(run.status==='Completed')card.append(el('p',transcriptComplete(run)?
+    'Transcript verified · Prior turns, tool results and final answer match.':
+    'Transcript incomplete · Review the log before sharing.'));
   const counts=Object.entries(metrics(run).perTool);
   if(counts.length){
     const scores=el('details');

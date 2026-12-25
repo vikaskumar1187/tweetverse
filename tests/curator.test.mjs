@@ -136,3 +136,21 @@ test('Chrome exports preserve every previous response and tool result',async()=>
     }
   }
 });
+
+test('transcript indicator accepts genuine retries and flags missing or mismatched evidence',async()=>{
+  const {transcriptComplete}=await import('../agent-evidence.mjs');
+  const sample=JSON.parse(await readFile(new URL('../benchmarks/assignment3/chrome-retrieve.json',import.meta.url)));
+  assert.equal(transcriptComplete(sample),true);
+  for(const change of [
+    run=>run.log.splice(1,1),
+    run=>run.log[1].result={},
+    run=>run.log[2].response='',
+    run=>run.answer.summary='changed',
+    run=>run.log[2].prompt='invalid',
+    run=>run.status='Stopped'
+  ]){
+    const altered=structuredClone(sample);
+    change(altered);
+    assert.equal(transcriptComplete(altered),false);
+  }
+});

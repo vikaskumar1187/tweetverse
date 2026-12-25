@@ -27,3 +27,9 @@ These live API runs used fictional fixtures in Node before the current Chrome UI
 Run `node --test tests/*.test.mjs` offline. The separate `node tests/provider-browser.cjs` check requires Playwright and Chromium and uses simulated servers. The optional `node benchmarks/assignment3/run.mjs` uses OPENAI_API_KEY, incurs charges and creates a timestamped directory for the earlier research scenarios.
 
 [Requirements](requirements.md) · [Product vision](../../PRODUCT-VISION.md)
+
+## Collecting evidence from your own run
+
+In **Curate with AI**, expand the numbered actions for the model responses, arguments, results and prior prompts. **Transcript verified** checks continuity through the final answer, including retries. It does not certify the accuracy of the recommendations. Expand **Tool scores** to see attempts per function.
+
+After any approval, use **Export agent log** to include your decisions. Later, open **Run history & evidence**, expand the run and choose **Export full log**. Keep the original JSON privately and review posts, account names, URLs and repeated history before publishing. The provider settings backup does not contain these runs. Export before removing the extension.
