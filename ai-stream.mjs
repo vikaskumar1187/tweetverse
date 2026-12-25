@@ -1,3 +1,4 @@
+import { maxAgentOutput } from './agent-budget.mjs';
 import {requireCredential} from './ai-credentials.mjs';
 import {providerError} from './ai-errors.mjs';
 import {targetOrigin} from './ai-config.mjs';
@@ -20,10 +21,16 @@ export function requestFor(target, key, prompt, schema, schemaName) {
     body: {contents: [{role: 'user', parts: [{text: prompt}]}],
       generationConfig: {responseMimeType: 'application/json', responseJsonSchema: schema}}
   };
+  const luna = target.provider === 'openai' && /^gpt-6-luna(?:$|-)/.test(target.model);
+  const limitOutput = target.provider === 'openai' && (schemaName === 'curator' || luna);
   return {
     url: origin + (target.provider === 'openrouter' ? '/api/v1' : '/v1') + '/chat/completions',
     headers: {Authorization: 'Bearer ' + key},
-    body: {model: target.model, messages, stream: true, ...(target.provider === 'openai' && /^gpt-6-luna(?:$|-)/.test(target.model) ? {reasoning_effort: 'none', max_completion_tokens: 2000} : {}), stream_options: {include_usage: true},
+    body: {
+      model: target.model, messages, stream: true,
+      ...(limitOutput ? {max_completion_tokens: maxAgentOutput} : {}),
+      ...(luna ? {reasoning_effort: 'none'} : {}),
+      stream_options: {include_usage: true},
       response_format: target.provider === 'openrouter' ? {type: 'json_object'} :
         {type: 'json_schema', json_schema: {name: schemaName, strict: true, schema}}}
   };

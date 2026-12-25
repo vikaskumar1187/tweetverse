@@ -46,8 +46,13 @@ export function readRenderedPosts(inspect = false) {
   const path = location.pathname;
   const main = document.querySelector('main');
   const notice = main?.querySelector('[data-testid="emptyState"], [data-testid="error-detail"]');
-  const profile=document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
-  const owner=profile?.pathname?.match(/^\/([a-z0-9_]{1,15})\/?$/i)?.[1]?.toLowerCase();
+  // Injected readers are serialized independently. Accept the navigation link or its wrapper.
+  const profileNode=document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+  const profile = profileNode?.pathname ? profileNode :
+    profileNode?.closest?.('a[href]') ?? profileNode?.querySelector?.('a[href]');
+  const owner = profile?.origin === 'https://x.com'
+    ? profile.pathname?.match(/^\/([a-z0-9_]{1,15})\/?$/i)?.[1]?.toLowerCase()
+    : undefined;
   return {
     path,
     posts,owner,
@@ -156,7 +161,8 @@ async function readTimeline(api, tab, wantedPath, timeout, collection, detailId)
     }
     if (Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 550));
   } while (Date.now() < deadline);
-  if(collection?.requireOwner&&!lastSnapshot?.owner)throw new TimelineUnavailable('X did not display the signed-in account.');
+  if(collection?.requireOwner && lastSnapshot && !lastSnapshot.owner)
+    throw new TimelineUnavailable('Cannot verify which X account owns this timeline. Wait for the profile link to load and retry.');
   if (lastSnapshot?.notice) throw new Error(`X says: ${lastSnapshot.notice}`);
   if (lastSnapshot?.articleCount) throw new Error('X displayed posts, but Tweetverse could not read their links.');
   if (pageKey(navigation) && pageKey(navigation) !== wantedPath) {
@@ -207,8 +213,13 @@ export async function collectTimeline(initial,next,options){return (await collec
 
 // Functions injected into the X tab must be self-contained.
 export function readRenderedFollowing(mode=false){
-  const profile=document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
-  const owner=profile?.pathname?.match(/^\/([a-z0-9_]{1,15})\/?$/i)?.[1]?.toLowerCase();
+  // Injected readers are serialized independently. Accept the navigation link or its wrapper.
+  const profileNode=document.querySelector('[data-testid="AppTabBar_Profile_Link"]');
+  const profile = profileNode?.pathname ? profileNode :
+    profileNode?.closest?.('a[href]') ?? profileNode?.querySelector?.('a[href]');
+  const owner = profile?.origin === 'https://x.com'
+    ? profile.pathname?.match(/^\/([a-z0-9_]{1,15})\/?$/i)?.[1]?.toLowerCase()
+    : undefined;
   const path=location.pathname;
   const main=document.querySelector('main');
   const signIn=/^\/(?:login|i\/flow\/(?:login|signup))(?:\/|$)/i.test(path)||Boolean(main?.querySelector('input[autocomplete="username"], input[name="password"]'));
@@ -250,12 +261,8 @@ export async function readPage(url, timeout = 30000, collection, detailId) {
       if (!(error instanceof TimelineUnavailable)||collection?.backgroundOnly) throw error;
       // Some X timelines only render when the tab is visible.
       await api.tabs.update(worker.id, {active: true});
-      try {
-        initial = await readTimeline(api, worker, wantedPath, timeout,collection,detailId);
-      } catch (error) {
-        if(collection?.requireOwner&&error instanceof TimelineUnavailable)throw new XSignInRequired();
-        throw error;
-      }
+      // A slow timeline or missing account marker is not evidence of a login redirect.
+      initial = await readTimeline(api, worker, wantedPath, timeout, collection, detailId);
     }
     if(detailId){
       const root=initial.posts.find(post=>post.id===detailId);
@@ -302,7 +309,7 @@ export async function readPage(url, timeout = 30000, collection, detailId) {
         if(frame?.result?.signIn)return {reason:'sign-in-required'};
         if(frame?.result?.path?.toLowerCase().replace(/\/$/, '')!==wantedPath)return {reason:'timeline-redirected'};
         if(initial.owner&&frame.result.owner&&frame.result.owner!==initial.owner)return {reason:'account-changed'};
-        if(collection.requireOwner&&!frame.result.owner)return {reason:'sign-in-required'};
+        if(collection.requireOwner&&!frame.result.owner)return {reason:'account-unverified'};
         return collection.kind==='following'||collection.kind==='identity'?normalizeFollowing(frame.result.posts):normalizePosts(frame.result.posts);
       } catch {
         return {reason:'timeline-read-failed'};
@@ -339,7 +346,7 @@ export async function readBookmarks(limit,onProgress,reader=readPage,options={})
 
 export async function readXIdentity(reader=readPage){
   const identity=await reader('https://x.com/home',30000,{kind:'identity',limit:1,requireOwner:true});
-  if(!identity.owner)throw new XSignInRequired();
+  if(!identity.owner)throw new TimelineUnavailable('Could not verify the X account. Wait for the profile link and retry.');
   return identity.owner;
 }
 

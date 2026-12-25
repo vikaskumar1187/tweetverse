@@ -1113,7 +1113,7 @@ showRefreshSource();
 const coverageReasons={
   'requested-limit':'Requested count reached','date-boundary':'Older date boundary reached','no-new-posts':'X stopped supplying new items',
   'already-collected':'Reached previously collected posts','scroll-limit':'Scroll budget reached','time-limit':'Time budget reached','timeline-unavailable':'Timeline became unavailable',
-  'timeline-read-failed':'Timeline read interrupted','timeline-redirected':'X redirected the timeline','sign-in-required':'X sign-in required',
+  'account-unverified':'Account could not be verified. Wait for the profile link and retry.', 'timeline-read-failed':'Timeline read interrupted','timeline-redirected':'X redirected the timeline','sign-in-required':'X sign-in required',
   'account-changed':'Signed-in account changed','empty':'X displayed an empty timeline'
 };
 function coverageText(coverage){
@@ -1161,7 +1161,7 @@ async function runRefresh(run, sources) {
           const knownIds=records.filter(record=>(isHome?record.homeOwners:record.bookmarkOwners)?.includes(xOwner)).map(record=>record.id);
           const options=run.automatic?{backgroundOnly:true,...(xOwner?{owner:xOwner}:{}),knownIds,stopAtKnown:!run.older,maxSteps:run.older?100:20,maxIdle:4,timeoutMs:run.older?90000:25000}:{};
           const result=await (isHome?readXHome:readBookmarks)(scope.limit,onProgress,readPage,options);
-          if(!result.owner)throw new XSignInRequired();
+          if(!result.owner)throw Error('Could not verify the X account. Wait for the profile link and retry.');
           xOwner=result.owner;
           await put('ui:x-account',xOwner);
           source.owner=xOwner;
@@ -1176,7 +1176,7 @@ async function runRefresh(run, sources) {
           message += scope.days ? ' · Browser coverage depends on X. For deeper history, see X API setup.'
             : ' · X returned fewer posts than your limit.';
         }
-        const interrupted=['sign-in-required','account-changed','timeline-read-failed','timeline-redirected','timeline-unavailable'].includes(coverage?.reason);
+        const interrupted=['sign-in-required','account-unverified','account-changed','timeline-read-failed','timeline-redirected','timeline-unavailable'].includes(coverage?.reason);
         run.results.set(source.url,{message,added,failed:interrupted,signIn:coverage?.reason==='sign-in-required'});
       } catch (error) {
         const signIn = error instanceof XSignInRequired;

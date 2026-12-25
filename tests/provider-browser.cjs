@@ -2,16 +2,25 @@
 const {chromium}=require('playwright');
 const http=require('node:http'),crypto=require('node:crypto'),path=require('node:path'),assert=require('node:assert/strict');
 const fs=require('node:fs');
+const memoryOnly=process.argv.includes('--memory-only');
+const offline=memoryOnly||process.argv.includes('--offline');
 const repo=path.resolve(__dirname,'..');
-const root=fs.mkdtempSync(path.join(repo,'.provider-browser-'));
-for(const name of fs.readdirSync(repo).filter(n=>/\.(mjs|css|html)$/.test(n)))fs.copyFileSync(path.join(repo,name),path.join(root,name));
-fs.mkdirSync(path.join(root,'benchmarks/session-2'),{recursive:true});
-fs.copyFileSync(path.join(repo,'benchmarks/session-2/fixtures.mjs'),path.join(root,'benchmarks/session-2/fixtures.mjs'));
-const manifest=require('../manifest.json');
-manifest.host_permissions=['http://127.0.0.1/*'];
-manifest.optional_host_permissions=manifest.optional_host_permissions.filter(item=>!manifest.host_permissions.includes(item));
-fs.writeFileSync(path.join(root,'manifest.json'),JSON.stringify(manifest));
-process.on('exit',()=>fs.rmSync(root,{recursive:true,force:true}));
+const build=process.argv.find(arg=>arg.startsWith('--extracted='));
+if(build&&!offline)throw Error('Use --offline with an extracted build.');
+const root=build ? path.resolve(build.slice('--extracted='.length)) :
+  fs.mkdtempSync(path.join(repo,'.provider-browser-'));
+if(!build){
+  process.on('exit',()=>fs.rmSync(root,{recursive:true,force:true}));
+  for(const name of fs.readdirSync(repo).filter(n=>/\.(mjs|css|html)$/.test(n))){
+    fs.copyFileSync(path.join(repo,name),path.join(root,name));
+  }
+  fs.mkdirSync(path.join(root,'benchmarks/session-2'),{recursive:true});
+  fs.copyFileSync(path.join(repo,'benchmarks/session-2/fixtures.mjs'),path.join(root,'benchmarks/session-2/fixtures.mjs'));
+  const manifest=require('../manifest.json');
+  manifest.host_permissions=['http://127.0.0.1/*'];
+  manifest.optional_host_permissions=manifest.optional_host_permissions.filter(item=>!manifest.host_permissions.includes(item));
+  fs.writeFileSync(path.join(root,'manifest.json'),JSON.stringify(manifest));
+}
 const id=crypto.createHash('sha256').update(root).digest('hex').slice(0,32).replace(/./g,n=>String.fromCharCode(97+parseInt(n,16)));
 const calls=[];
 let releaseSecondTurn;
@@ -61,7 +70,42 @@ const server=http.createServer(async(req,res)=>{
 (async()=>{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   const local='http://127.0.0.1:'+server.address().port;
-  const ctx=await chromium.launchPersistentContext('',{headless:true,channel:'chromium',args:['--disable-extensions-except='+root,'--load-extension='+root]});
+  const ctx=await chromium.launchPersistentContext('',{headless:true,channel:'chromium',args:[...(offline?['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']:[]),'--disable-extensions-except='+root,'--load-extension='+root]});
+  if(build){
+    // Keep the packaged manifest byte-identical. Mock the loopback permission UI only.
+    await ctx.addInitScript(()=>{
+      if(location.protocol!=='chrome-extension:')return;
+      const loopback=async ({origins})=>origins.length===1&&origins[0]==='http://127.0.0.1/*';
+      chrome.permissions.contains=loopback;
+      chrome.permissions.request=loopback;
+    });
+    console.log('Testing extracted package with simulated loopback permission');
+  }
+  if(memoryOnly){
+    const records=new Map();
+    await ctx.exposeBinding('fixtureRecords',({page},operation,value)=>{
+      if(!page.url().startsWith('chrome-extension://'+id+'/'))throw Error('Unexpected origin');
+      if(operation==='get'){
+        const keys=value==null?[...records.keys()]:[value].flat();
+        return Object.fromEntries(keys.filter(k=>records.has(k)).map(k=>[k,records.get(k)]));
+      }
+      if(operation==='set')for(const [k,v] of Object.entries(value))records.set(k,v);
+      if(operation==='remove')for(const k of [value].flat())records.delete(k);
+    });
+    await ctx.addInitScript(()=>{
+      if(location.protocol!=='chrome-extension:')return;
+      const local={
+        get:keys=>window.fixtureRecords('get',keys),
+        set:values=>window.fixtureRecords('set',values),
+        remove:keys=>window.fixtureRecords('remove',keys)
+      };
+      Object.defineProperty(chrome,'storage',{value:{local,onChanged:{addListener(){}}}});
+    });
+  }
+  if(offline){
+    await ctx.route(/^https?:/,route=>new URL(route.request().url()).origin===local
+      ?route.continue():route.abort());
+  }
   const page=await ctx.newPage();
   page.setDefaultTimeout(4500);
   const errors=[];
@@ -159,6 +203,14 @@ const server=http.createServer(async(req,res)=>{
     await dialog.getByPlaceholder('Search providers and models').fill('local:b');
     await dialog.locator('.model-results button').first().click();
     await dialog.getByLabel('Search source').selectOption('feed');
+    const limit=dialog.getByLabel('Required spending cap in USD');
+    const beforeCap=calls.length;
+    await limit.fill('0.10');
+    await inside('Run agent');
+    await dialog.getByText(/Run blocked/).waitFor();
+    assert.equal(calls.length,beforeCap);
+    console.log('PASS required cap blocks before simulated dispatch');
+    await limit.fill('');
     await inside('Run agent');
     await dialog.getByText('No sample results',{exact:true}).waitFor();
     await inside('Close');
@@ -217,11 +269,16 @@ const server=http.createServer(async(req,res)=>{
     const readBookmarks=()=>page.evaluate(()=>chrome.storage.local.get(['post:400','post:401']));
     const beforeApply=await readBookmarks();
     assert.deepEqual(beforeApply['post:400'].topics,[]);
-    await inside('Apply topic');
-    await dialog.getByText('Topic saved locally').waitFor();
-    const afterApply=await readBookmarks();
-    assert.deepEqual(afterApply['post:400'],{...beforeApply['post:400'],topics:['ai']});
-    assert.deepEqual(afterApply['post:401'],beforeApply['post:401']);
+    if(memoryOnly){
+      await dialog.getByRole('button',{name:'Apply topic'}).waitFor();
+      assert.deepEqual(await readBookmarks(),beforeApply);
+    }else{
+      await inside('Apply topic');
+      await dialog.getByText('Topic saved locally').waitFor();
+      const afterApply=await readBookmarks();
+      assert.deepEqual(afterApply['post:400'],{...beforeApply['post:400'],topics:['ai']});
+      assert.deepEqual(afterApply['post:401'],beforeApply['post:401']);
+    }
     assert.equal(ctx.pages().length,pagesBefore);
     await inside('Close');
     await page.reload();
@@ -231,7 +288,7 @@ const server=http.createServer(async(req,res)=>{
     await history.getByText('Export full log',{exact:true}).first().waitFor({state:'attached'});
     await history.locator('div > details').first().locator('summary').first().click();
     await history.getByText(/Transcript verified/).first().waitFor();
-    await history.getByText('Your decisions',{exact:true}).waitFor();
+    if(!memoryOnly)await history.getByText('Your decisions',{exact:true}).waitFor();
     page.once('dialog',d=>d.accept());
     const [download]=await Promise.all([page.waitForEvent('download'),history.getByText('Export full log',{exact:true}).first().click()]);
     const raw=fs.readFileSync(await download.path(),'utf8');
@@ -248,18 +305,19 @@ const server=http.createServer(async(req,res)=>{
       if(format==='JSON')assert.deepEqual(JSON.parse(copied),evidence);
       else {
         assert.ok(copied.includes('Turn 4 · finish · Final answer'));
-        assert.ok(copied.includes('Approved changes'));
+        assert.equal(copied.includes('Approved changes'),!memoryOnly);
         assert.ok(copied.includes(JSON.stringify(evidence,null,2).split('\n').map(line=>'    '+line).join('\n')));
       }
     }
     console.log('PASS copied Markdown and JSON match downloaded history');
-    assert.equal(evidence.actions[0].topic,'ai');
+    if(memoryOnly)assert.deepEqual(evidence.actions,[]);
+    else assert.equal(evidence.actions[0].topic,'ai');
     assert.equal(evidence.metrics.successful,3);
     assert.equal(evidence.log.length,4);
     assert.equal(JSON.parse(evidence.log[3].prompt).history.length,3);
     assert.ok(!raw.includes(pairing));
     await inside('Close');
-    console.log('PASS provider setup, four-turn bookmark review, explicit approval, reload, score and JSON export');
+    console.log('PASS provider setup, four-turn bookmark review, reload, score and JSON export',memoryOnly?'(in-memory only, no approvals)':'(explicit approval)');
     await click('Compare models');
     await dialog.getByText('More models',{exact:true}).nth(1).waitFor();
     assert.equal(await dialog.getByText('More models',{exact:true}).count(),2);

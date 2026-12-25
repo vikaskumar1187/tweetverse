@@ -1,3 +1,4 @@
+import { checkRunLimit } from './agent-budget.mjs';
 import { copyControls } from './agent-copy.mjs';
 import { moreModels } from './ai-more-models.mjs';
 import { element as el } from './catalog.mjs';
@@ -146,6 +147,11 @@ export async function openCurator({ snapshot, load, panel, setup }) {
         trace = el('div'),
         output = el('div'),
         stats = el('div');
+      const limit = el('input');
+      limit.type = 'text';
+      limit.inputMode = 'decimal';
+      limit.placeholder = 'Blank = no limit';
+      limit.setAttribute('aria-label', 'Required spending cap in USD');
       const follow = el('input');
       follow.type = 'checkbox';
       const progress = el('p', '', 'agent-progress');
@@ -231,7 +237,14 @@ export async function openCurator({ snapshot, load, panel, setup }) {
             status.textContent = 'Connect your X account to identify your local bookmarks.';
             return;
           }
+          try {
+            checkRunLimit(limit.value);
+          } catch (error) {
+            status.textContent = error.message;
+            return;
+          }
           const locked = [
+            limit,
             run,
             scope,
             picker,
@@ -374,6 +387,8 @@ export async function openCurator({ snapshot, load, panel, setup }) {
           'Edit any prompt or choose Write my own. Drafts stay here until you close this window. Only Run agent sends your request.',
         ),
         field('What would you like to find?', goal),
+        field('Required spending cap in USD', limit),
+        el('small', 'No verified billing cap is available. Entering any limit blocks the run before sending data. Blank allows uncapped spending. Token costs shown after a run are estimates.'),
         el(
           'small',
           'Run sends matching content and prior turns to the selected model. Up to 10 calls may incur charges. Full logs stay in this browser. Review private content before sharing.',

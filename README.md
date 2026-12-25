@@ -1,8 +1,12 @@
-# Tweetverse 1.31.5
+# Tweetverse 1.31.6
 
 A personal X knowledge library for collecting, organizing and rediscovering posts and bookmarks. See the [product vision and change review](PRODUCT-VISION.md).
 
 ## Assignment 3 · Personal research agent
+
+[Offline review and limitations](benchmarks/assignment3/offline-review.md)
+
+**Spending limits**. A blank field allows an uncapped run. Entering a required USD ceiling blocks dispatch because no current provider adapter verifies an all-in billing bound. The ten-turn limit and 2,000-token OpenAI output limit per curation request control workload only. Displayed costs are estimates.
 
 Open **Curate with AI** from the shelf. Start with the current collection or choose **Organize my saved bookmarks**. The agent searches stored posts, reads threads, checks saved matches and suggests topics or a reading list. You choose which changes to apply. Search by an account category and a parent topic to rediscover saved posts even when their text lacks those words.
 

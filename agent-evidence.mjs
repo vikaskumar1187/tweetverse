@@ -3,10 +3,10 @@ import { storageSnapshot } from './catalog.mjs';
 export const agentPrefix = 'ai:agent-run:';
 export const now = () => new Date().toISOString();
 export function metrics(run) {
-  const completed = run.log.filter((e) => e.response !== undefined);
+  // A failed or interrupted request may still incur charges. Do not omit it.
   const usage = summarizeUsage(
     run,
-    completed.map((e) => e.usage),
+    run.log.map((entry) => entry.usage),
   );
   const tools = run.log.filter((e) => e.toolStarted && e.call.name !== 'finish');
   const successful = tools.filter((e) => e.result && !e.result.error).length;
