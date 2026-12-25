@@ -2,11 +2,13 @@
 
 A personal X knowledge library for collecting, organizing and rediscovering posts and bookmarks. See the [product vision and change review](PRODUCT-VISION.md).
 
-## Assignment 3 · Personal research agent
+## Session 3 · Account Catch-up
 
-[Account Catch-up · setup, tool contracts and offline demo](benchmarks/assignment3/catchup.md) defaults to cached My accounts posts for the selected accounts and time window. Live X is opt-in. The chosen model still receives the prompt and evidence. It runs separately from local curation and bookmark sync.
+[Latest run, LLM log and tools used](benchmarks/session-3/README.md)
 
-[Current Session 3 audit](benchmarks/assignment3/verification.md) · [Earlier packaging review](benchmarks/assignment3/offline-review.md)
+Account Catch-up creates a topic-based reading list for selected accounts and dates. The agent loop shows each model call, tool action and result. Cached mode makes no X requests. The selected model receives evidence and may charge.
+
+## Curate with AI
 
 **Spending limits**. A blank field allows an uncapped run. Entering a required USD ceiling blocks dispatch because no current provider adapter verifies an all-in billing bound. The ten-turn limit and 2,000-token OpenAI output limit per curation request control workload only. Displayed costs are estimates.
 
@@ -14,11 +16,11 @@ Open **Curate with AI** from the shelf. Start with the current collection or cho
 
 Choose a **Starter prompt**, edit it, or select **Write my own**. Research offers useful posts, reading lists, GitHub resources, duplicate checks and topic suggestions. **Organize my saved bookmarks** switches to two prompts for untagged bookmarks with existing topic paths. Switching prompts keeps edits until you close the dialog. **Reset prompt** discards edits to just the selected prompt after confirmation. Only **Run agent** submits the goal.
 
-Enable **Follow live steps** before running to expand each new action as it arrives. The activity view shows the model’s stated purpose, tool arguments, result or error, available schemas and prior turns. [Assignment checklist and verification](benchmarks/assignment3/verification.md).
+Enable **Follow live steps** before running to expand each new action as it arrives. The activity view shows the model’s stated purpose, tool arguments, result or error, available schemas and prior turns. [Historical Curate verification](benchmarks/curator-history/verification.md).
 
 The extension validates one action per model turn and sends the full conversation and tool results into the next turn. Expand a step to inspect the request and response. **Run history & evidence** keeps past runs locally. **Export agent log** downloads JSON. Review it before sharing because it can include private posts. Cloud models receive the goal and tool results. Curation itself makes no X requests.
 
-[Assignment 3 evidence, tools and results](benchmarks/assignment3/README.md) · [Product requirements](benchmarks/assignment3/requirements.md)
+[Historical Curate examples](benchmarks/curator-history/README.md) · [Product requirements](benchmarks/curator-history/requirements.md)
 
 ## AI Providers
 

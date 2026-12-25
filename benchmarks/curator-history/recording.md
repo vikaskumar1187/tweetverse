@@ -7,7 +7,7 @@ This is a recording plan, not a video. The local viewer displays two archived v1
 From the repository root on this Mac, with the existing Playwright and Chromium installation:
 
 ```sh
-env -i PATH="$PATH" HOME="$HOME" NODE_PATH=/opt/homebrew/lib/node_modules node benchmarks/assignment3/replay.cjs
+env -i PATH="$PATH" HOME="$HOME" NODE_PATH=/opt/homebrew/lib/node_modules node benchmarks/curator-history/replay.cjs
 ```
 
 The [launcher](replay.cjs) opens a disposable Chromium profile offline and loads only [organization](chrome-organize.json) and [retrieval](chrome-retrieve.json) as history. It adds a historical label to the preview window. The provider setup notice is expected. Leave providers unconfigured. Record only this window and keep the label visible. Close the window to finish. Add `--check` to validate headlessly and exit.

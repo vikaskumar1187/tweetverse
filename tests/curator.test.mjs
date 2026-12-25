@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { libraryTools, runCurator } from '../curator.mjs';
-import { demoLibrary, examples } from '../benchmarks/assignment3/fixtures.mjs';
+import { demoLibrary, examples } from '../benchmarks/curator-history/fixtures.mjs';
 
 const search = (query = '', since = '') => ({
   name: 'search_tweets',
@@ -118,7 +118,7 @@ test('all recorded live actions replay with valid evidence after search improvem
   for (const [index, goal] of examples.entries()) {
     const { log } = JSON.parse(
       await readFile(
-        new URL('../benchmarks/assignment3/example-' + (index + 1) + '.json', import.meta.url),
+        new URL('../benchmarks/curator-history/example-' + (index + 1) + '.json', import.meta.url),
       ),
     );
     const today = log[0].request.instructions.match(/\d{4}-\d\d-\d\d/)[0];
@@ -142,7 +142,7 @@ test('continuation IDs can provide links only after thread inspection', () => {
 
 test('environment bridge research transcript replays both recommendations', async () => {
   const { log, goal } = JSON.parse(
-    await readFile(new URL('../benchmarks/assignment3/research-bridge.json', import.meta.url)),
+    await readFile(new URL('../benchmarks/curator-history/research-bridge.json', import.meta.url)),
   );
   const today = log[0].request.instructions.match(/\d{4}-\d\d-\d\d/)[0];
   const answer = await run(
@@ -183,7 +183,7 @@ test('Chrome exports preserve every previous response and tool result', async ()
   for (const phase of ['organize', 'retrieve']) {
     const { log, metrics } = JSON.parse(
       await readFile(
-        new URL('../benchmarks/assignment3/chrome-' + phase + '.json', import.meta.url),
+        new URL('../benchmarks/curator-history/chrome-' + phase + '.json', import.meta.url),
       ),
     );
     assert.equal(log.length, metrics.modelCalls);
@@ -209,7 +209,7 @@ test('Chrome exports preserve every previous response and tool result', async ()
 test('transcript indicator accepts genuine retries and flags missing or mismatched evidence', async () => {
   const { transcriptComplete } = await import('../agent-evidence.mjs');
   const sample = JSON.parse(
-    await readFile(new URL('../benchmarks/assignment3/chrome-retrieve.json', import.meta.url)),
+    await readFile(new URL('../benchmarks/curator-history/chrome-retrieve.json', import.meta.url)),
   );
   assert.equal(transcriptComplete(sample), true);
   for (const change of [
@@ -285,7 +285,7 @@ test('a malformed reply followed by recovery remains verifiable', async () => {
 });
 
 test('all six fictional evidence files match the README tool order and recorded replies', async () => {
-  const read = name => readFile(new URL('../benchmarks/assignment3/' + name, import.meta.url), 'utf8');
+  const read = name => readFile(new URL('../benchmarks/curator-history/' + name, import.meta.url), 'utf8');
   const rows = (await read('README.md')).split('\n');
   const tools = new Set();
   for (const name of ['chrome-organize', 'chrome-retrieve', 'research-bridge', 'example-1', 'example-2', 'example-3']) {

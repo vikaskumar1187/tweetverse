@@ -198,7 +198,7 @@ test('AI settings and runtime model switching preserve shared chat and independe
 
 test('curator logs every turn but edits the library only after approval',async t=>{
   const {openCurator}=await import('../curator-ui.mjs');
-  const {demoLibrary}=await import('../benchmarks/assignment3/fixtures.mjs');
+  const {demoLibrary}=await import('../benchmarks/curator-history/fixtures.mjs');
   const library=demoLibrary();
   const body=new Element('div'),dialog=new Element('dialog');
   const target={provider:'openai',model:'gpt-4.1-mini',id:'env',displayName:'Environment',credentialSource:'environment'};

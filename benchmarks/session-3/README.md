@@ -1,4 +1,4 @@
-# Assignment 3 · Tweetverse Account Catch-up
+# Session 3 · Tweetverse Account Catch-up
 
 Account Catch-up is a browser extension feature that turns posts from selected accounts into a short reading list. Each model call chooses one tool. Tweetverse runs it and includes the result in the next request until the brief is ready.
 
