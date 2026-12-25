@@ -167,7 +167,29 @@ const server=http.createServer(async(req,res)=>{
     await page.reload();
     const pagesBefore=ctx.pages().length;
     await click('Curate with AI');
+    const picker=dialog.getByLabel('Starter prompt'),goal=dialog.getByLabel('Research goal');
+    const beforeDraft=calls.length;
+    for(const name of ['useful','reading','links','repeats','topics']){
+      await picker.selectOption(name);
+      assert.ok((await goal.inputValue()).length>60);
+    }
+    await picker.selectOption('research-custom');
+    assert.equal(await goal.inputValue(),'');
+    await goal.fill('Personal draft');
+    await picker.selectOption('reading');
+    await goal.fill('Edited reading list');
     await inside('Organize my saved bookmarks');
+    assert.equal(await picker.inputValue(),'classify');
+    await picker.selectOption('strict');
+    assert.match(await goal.inputValue(),/subtopic/);
+    await dialog.getByLabel('Search source').selectOption('feed');
+    assert.equal(await goal.inputValue(),'Edited reading list');
+    await picker.selectOption('research-custom');
+    assert.equal(await goal.inputValue(),'Personal draft');
+    await inside('Organize my saved bookmarks');
+    await picker.selectOption('classify');
+    assert.equal(calls.length,beforeDraft);
+    console.log('PASS editable starter prompts, custom drafts and no automatic AI calls');
     await dialog.getByText(/1 untagged bookmark stored/).waitFor();
     await inside('Run agent');
     await dialog.getByText('One relevant bookmark',{exact:true}).waitFor();

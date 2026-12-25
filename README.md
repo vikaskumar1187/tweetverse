@@ -1,10 +1,12 @@
-# Tweetverse 1.31.2
+# Tweetverse 1.31.3
 
 A personal X knowledge library for collecting, organizing and rediscovering posts and bookmarks. See the [product vision and change review](PRODUCT-VISION.md).
 
 ## Assignment 3 · Personal research agent
 
 Open **Curate with AI** from the shelf. Start with the current collection or choose **Organize my saved bookmarks**. The agent searches stored posts, reads threads, checks saved matches and suggests topics or a reading list. You choose which changes to apply. Search by an account category and a parent topic to rediscover saved posts even when their text lacks those words.
+
+Choose a **Starter prompt**, edit it, or select **Write my own**. Research offers useful posts, reading lists, GitHub resources, duplicate checks and topic suggestions. **Organize my saved bookmarks** switches to two prompts for untagged bookmarks with existing topic paths. Switching prompts keeps edits until you close the dialog. **Reset prompt** discards edits to just the selected prompt after confirmation. Only **Run agent** submits the goal.
 
 The extension validates one action per model turn and sends the full conversation and tool results into the next turn. Expand a step to inspect the request and response. **Run history & evidence** keeps past runs locally. **Export agent log** downloads JSON. Review it before sharing because it can include private posts. Cloud models receive the goal and tool results. Curation itself makes no X requests.
 
