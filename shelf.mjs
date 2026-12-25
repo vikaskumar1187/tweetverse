@@ -1,7 +1,8 @@
+import {catchupRecord} from './catchup-save.mjs';
 import { updateHierarchyPicker, syncHierarchyPicker, showHierarchyPath } from './hierarchy-picker.mjs';
 import {createAiWorkspace} from './ai-ui.mjs';
 import {extensionApi,protectLocalStorage} from './webextension.mjs';
-import {accountHandle, element, external, getCatalogueData, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
+import {accountHandle, element, external, getCatalogueData, storageSnapshot, matches, mergeRecord, postLink, put, remove, topicsFrom} from './catalog.mjs';
 
 import {changeRecord, datePredicate, dispositionOf, ingest, sortNewest, starterAccountUpdates, threadPosts, withinView, readStoredPost, readStoredAccount, bookmarkMembership, importFollowingAccounts} from './feed.mjs';
 import {checkPublicFeed, findAccounts, readPublicPosts, requestPublicAccess, seriesRequest} from './public-feed.mjs';
@@ -54,6 +55,22 @@ const emptyMessages = {
 let aiWorkspace;
 const ai = () => aiWorkspace ??= createAiWorkspace(() => postTopics);
 $('#open-ai-settings').addEventListener('click', () => ai().settings());
+$('#open-catchup').addEventListener('click', () => ai().catchup({
+  snapshot: () => ({people, categories, records}),
+  currentPeople: async () => {
+    const data = await storageSnapshot(extensionApi().storage.local, key => key.startsWith('person:'));
+    return Object.values(data).map(readStoredAccount).filter(Boolean).sort((a,b) => a.handle.localeCompare(b.handle));
+  },
+  saved: id => records.some(row => dispositionOf(row) === 'liked' && row.posts.some(post => post.id === id)),
+  save: post => navigator.locks.request('tweetverse-catalog', async () => {
+    const key = 'post:' + post.id;
+    const previous = (await extensionApi().storage.local.get(key))[key];
+    const record = catchupRecord(previous, post);
+    if (!record) return false;
+    await put(key, record);
+    return true;
+  })
+}).catch(report));
 $('#open-curator').addEventListener('click',()=>ai().curator(()=>({records,paths:postTopics,owner:xOwner,people,visible,view:titles[view]})));
 $('#open-benchmark').addEventListener('click', () => ai().benchmark());
 

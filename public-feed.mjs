@@ -7,7 +7,9 @@ export function requestPublicAccess() {
   return extensionApi().permissions.request({origins: ['http://127.0.0.1/*']});
 }
 
-async function publicRequest(path, params, fetcher) {
+async function publicRequest(path, params, fetcher, signal) {
+  signal?.throwIfAborted();
+  const timeout = AbortSignal.timeout(path === '/latest' || path === '/catchup' ? 45000 : 15000);
   const url = new URL(path, origin);
   url.search = new URLSearchParams(params);
   let response;
@@ -15,7 +17,7 @@ async function publicRequest(path, params, fetcher) {
     response = await fetcher(url, {
       headers: {'X-Tweetverse': 'public-feed'},
       credentials: 'omit',
-      signal: AbortSignal.timeout(path === '/latest' ? 45000 : 15000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       redirect: 'error'
     });
   } catch (error) {
@@ -72,4 +74,14 @@ export async function seriesRequest(draft, {id, method = draft ? (id ? 'PUT' : '
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw new Error(data?.error || 'The companion returned an unreadable response.');
   return data;
+}
+
+export async function checkCatchup(signal, fetcher = fetch) {
+  const health = await publicRequest('/health', {}, fetcher, signal);
+  if (health.catchupVersion !== 2) throw Error('Restart the updated companion with Account Catch-up support.');
+  if (health.configured !== true) throw Error('Configure the companion for the public X API and restart it.');
+}
+
+export function readCatchup(handle, {start, end}, fetcher = fetch, signal) {
+  return publicRequest('/catchup', {handle, start, end}, fetcher, signal);
 }

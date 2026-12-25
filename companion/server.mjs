@@ -1,3 +1,4 @@
+import {timeline} from './catchup.mjs';
 import {createAiBridge} from './ai-bridge.mjs';
 import {createServer} from 'node:http';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -97,7 +98,7 @@ function upstreamMessage(error) {
   return 'The X request failed. Try again later.';
 }
 
-export function createCompanion(latest, database, searchAccounts, discovery, {configured = false, aiBridge = createAiBridge()} = {}) {
+export function createCompanion(latest, database, searchAccounts, discovery, {configured = false, catchup, aiBridge = createAiBridge()} = {}) {
   return createServer(async (request, response) => {
     const origin = request.headers.origin;
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -203,8 +204,23 @@ export function createCompanion(latest, database, searchAccounts, discovery, {co
         return send(502, {error: upstreamMessage(error)});
       }
     }
-    if (url.pathname === '/health') return send(200, {configured});
+    if (url.pathname === '/health') return send(200, {configured, catchupVersion: typeof catchup === 'function' ? 2 : 0});
     const handle = url.searchParams.get('handle')?.toLowerCase();
+    if (url.pathname === '/catchup' && catchup && handle && configured) {
+      const client = new AbortController();
+      const disconnected = () => client.abort();
+      response.once?.('close', disconnected);
+      try {
+        const page = await catchup(handle, Number(url.searchParams.get('start')),
+          Number(url.searchParams.get('end')), client.signal);
+        if (!client.signal.aborted) return send(200, page);
+      } catch {
+        if (!client.signal.aborted) return send(400, {error:'Check the account and date range, then start a new run.'});
+      } finally {
+        response.off?.('close', disconnected);
+      }
+      return;
+    }
     if (url.pathname !== '/latest' || !handlePattern.test(handle ?? '')) {
       return send(400, {error: 'Provide a valid public X handle.'});
     }
@@ -227,7 +243,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   process.umask(0o077);
   const database = openDatabase(path);
   const server=createCompanion(createPublicReader(token, fetch, database), database, createAccountSearch(token),
-    createDiscovery((path, signal) => readX(token, fetch, path, signal)), {configured: Boolean(token)});
+    createDiscovery((path, signal) => readX(token, fetch, path, signal)), {configured: Boolean(token), catchup: (handle, start, end, client) => {
+      const signal = AbortSignal.any([client, AbortSignal.timeout(40000)]);
+      return timeline(handle, start, end, path => readX(token, fetch, path, signal), upstreamMessage, Date.now(), client);
+    }});
   server.on('error',error=>{
     console.error(error.code==='EADDRINUSE'?'Tweetverse companion port 43127 is already in use. Stop the existing service before starting another.':'Tweetverse companion could not start. Check the local port and database configuration.');
     database.close();process.exitCode=1;

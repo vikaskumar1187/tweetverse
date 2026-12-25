@@ -1,5 +1,6 @@
 import {moreModels} from './ai-more-models.mjs';
 import {checkEnvironment,portableProviders} from './ai-environment.mjs';
+import {openCatchup} from './catchup-ui.mjs';
 import {openCurator} from './curator-ui.mjs';
 import {createRunTrace,downloadEvidence} from './ai-run-trace.mjs';
 import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
@@ -1364,7 +1365,7 @@ export function createAiWorkspace(getPaths) {
     analyzer.dialog.show();
     } finally {opening=false;}
   }
-  return {settings: showSettings, open, curator:snapshot=>openCurator({snapshot,load,panel,setup:async()=>{
+  return {settings: showSettings, open, catchup:options=>openCatchup({...options,panel,load}), curator:snapshot=>openCurator({snapshot,load,panel,setup:async()=>{
     await settings(undefined,'start');
     if(settingsPanel.dialog.open)await new Promise(resolve=>settingsPanel.dialog.addEventListener('close',resolve,{once:true}));
   }}), benchmark: () => benchmark().catch(error => { benchmarkPanel.body.replaceChildren(el('p', error.message)); if (!benchmarkPanel.dialog.open) benchmarkPanel.dialog.showModal(); })};

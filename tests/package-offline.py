@@ -10,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 root = Path(__file__).resolve().parents[1]
 files = """
 manifest.json shelf.html capture.html style.css
+catchup-agent.mjs catchup-cache.mjs catchup-ui.mjs catchup-save.mjs companion/catchup.mjs
 agent-budget.mjs agent-controls.mjs agent-copy.mjs agent-evidence.mjs
 agent-prompts.mjs agent-review.mjs agent-schema.mjs agent-tools.mjs agent-trace.mjs
 ai-analysis.mjs ai-backup.mjs ai-catalog-cache.mjs ai-config.mjs ai-credentials.mjs

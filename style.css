@@ -476,3 +476,17 @@ body:has(.ai-workspace[open]) .dashboard { max-width: none; margin-left: 0; marg
 }
 .agent-step[open] > summary { color: #146653; }
 .agent-step { scroll-margin-block: 16px; }
+
+.catchup .ai-body, .catchup fieldset { display:grid; gap:12px; min-width:0; }
+.catchup fieldset { border:0; padding:0; margin:0; }
+.catchup .ai-body > button { justify-self:start; }
+.catchup label { display:grid; gap:6px; }
+.catchup-range { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:12px; }
+.catchup-accounts { display:flex; flex-wrap:wrap; gap:8px; max-height:145px; overflow:auto; }
+.catchup-accounts label { display:flex; align-items:center; background:#eef4fb; border-radius:18px; padding:7px 12px; cursor:pointer; }
+.catchup-accounts input { width:auto; }
+.catchup section, .catchup details { margin:12px 0; padding:14px; border:1px solid #ccd9e4; border-radius:12px; }
+.catchup summary { cursor:pointer; font-weight:600; }
+.catchup blockquote { margin:12px 0 6px; padding-left:12px; border-left:3px solid #4886ab; }
+.catchup pre { white-space:pre-wrap; overflow:auto; max-height:320px; }
+.catchup p { white-space:pre-wrap; }
