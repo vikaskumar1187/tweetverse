@@ -112,12 +112,10 @@ export function libraryTools({
     lookedUpTopics = false;
   function find_by_topic({ topic, category, match, source }) {
     demand(topic.trim() || category.trim(), 'Supply a topic or account category.');
-    return search_tweets(
-      { query: '', author: '', since: '', through: '' },
-      { topic, category, match, source },
-    );
+    return searchResults(restrict(eligible, { topic, category, match, source }));
   }
-  function search_tweets({ query, author, since, through }, narrow = {}) {
+
+  function search_tweets({ query, author, since, through }) {
     for (const date of [since, through])
       if (date)
         demand(
@@ -127,7 +125,7 @@ export function libraryTools({
           'Use a valid YYYY-MM-DD date or empty string.',
         );
     demand(!since || !through || since <= through, 'Start date must precede end date.');
-    const candidates = restrict(eligible, narrow)
+    const candidates = eligible
       .filter((row) => {
         const post = rootOf(row),
           day = post.date?.slice(0, 10);
@@ -135,8 +133,7 @@ export function libraryTools({
           (!author || row.handle.toLowerCase() === author.replace(/^@/, '').toLowerCase()) &&
           (!(since || through) || (day && (!since || day >= since) && (!through || day <= through)))
         );
-      })
-      .sort((a, b) => (rootOf(b).date || '').localeCompare(rootOf(a).date || ''));
+      });
     const phrase = normalize(query);
     let found = candidates.filter((row) =>
       row.posts.some((p) => normalize(p.text).includes(phrase)),
@@ -149,6 +146,11 @@ export function libraryTools({
         return terms.every((term) => text.includes(term));
       });
     }
+    return searchResults(found, fallback);
+  }
+
+  function searchResults(found, fallback = false) {
+    found.sort((a, b) => (rootOf(b).date || '').localeCompare(rootOf(a).date || ''));
     return {
       ...(fallback ? { match: 'All words across stored thread' } : {}),
       count: found.length,

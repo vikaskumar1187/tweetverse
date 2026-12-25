@@ -1,3 +1,4 @@
+import { copyControls } from './agent-copy.mjs';
 import { moreModels } from './ai-more-models.mjs';
 import { element as el } from './catalog.mjs';
 import { runCurator, untaggedBookmarks, schemaFor } from './curator.mjs';
@@ -54,6 +55,7 @@ export async function openCurator({ snapshot, load, panel, setup }) {
         el('p', item.sourceLabel),
         scorecard(item),
         button('Export full log', () => exportRun(item)),
+        copyControls(item),
         ...item.log.map(traceRow),
       );
       if (item.error) row.append(el('p', item.error));
@@ -151,6 +153,7 @@ export async function openCurator({ snapshot, load, panel, setup }) {
       let latest;
       const cancel = button('Cancel', () => active?.abort());
       const download = button('Export agent log', () => {});
+      const copyArea = el('div');
       cancel.hidden = download.hidden = true;
       const organize = button('Organize my saved bookmarks', () => {
         scope.value = 'organize';
@@ -162,6 +165,7 @@ export async function openCurator({ snapshot, load, panel, setup }) {
         output.replaceChildren();
         stats.replaceChildren();
         download.hidden = true;
+        copyArea.replaceChildren();
         if (scope.value === 'organize') {
           const library = snapshot(),
             count = untaggedBookmarks(library).length;
@@ -241,6 +245,7 @@ export async function openCurator({ snapshot, load, panel, setup }) {
           ];
           locked.forEach((n) => (n.disabled = true));
           download.hidden = true;
+          copyArea.replaceChildren();
           cancel.hidden = false;
           history.open = false;
           history.hidden = true;
@@ -343,6 +348,7 @@ export async function openCurator({ snapshot, load, panel, setup }) {
             history.hidden = false;
             cancel.hidden = true;
             download.hidden = !log.length;
+            if (log.length) copyArea.append(copyControls(evidence));
             locked.forEach((n) => (n.disabled = false));
           }
         },
@@ -373,6 +379,7 @@ export async function openCurator({ snapshot, load, panel, setup }) {
           'Run sends matching content and prior turns to the selected model. Up to 10 calls may incur charges. Full logs stay in this browser. Review private content before sharing.',
         ),
         controls,
+        copyArea,
         status,
         resultArea,
       );

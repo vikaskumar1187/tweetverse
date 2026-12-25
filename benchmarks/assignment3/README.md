@@ -33,3 +33,9 @@ Run `node --test tests/*.test.mjs` offline. The separate `node tests/provider-br
 In **Curate with AI**, expand the numbered actions for the model responses, arguments, results and prior prompts. **Transcript verified** checks continuity through the final answer, including retries. It does not certify the accuracy of the recommendations. Expand **Tool scores** to see attempts per function.
 
 After any approval, use **Export agent log** to include your decisions. Later, open **Run history & evidence**, expand the run and choose **Export full log**. Keep the original JSON privately and review posts, account names, URLs and repeated history before publishing. The provider settings backup does not contain these runs. Export before removing the extension.
+
+### Copying a run into GitHub
+
+After reviewing your decisions, choose **Copy Markdown** on the current run or under **Run history & evidence**. Paste into a new Markdown file under `benchmarks/assignment3/`. It includes each model response, tool arguments, results, errors and approved changes, plus an expandable copy of the exact JSON. **Copy JSON** gives the machine-readable record alone. The download remains available if clipboard access fails.
+
+Check the whole file, including repeated prompts and the expandable JSON, before publishing. Use fictional posts for public examples. Never commit provider backups.

@@ -236,6 +236,23 @@ const server=http.createServer(async(req,res)=>{
     const [download]=await Promise.all([page.waitForEvent('download'),history.getByText('Export full log',{exact:true}).first().click()]);
     const raw=fs.readFileSync(await download.path(),'utf8');
     const evidence=JSON.parse(raw);
+    // Intercept writes in the disposable profile without touching the OS clipboard.
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{
+      value:{writeText:async text=>{window.copiedLog=text;}}
+    }));
+    for(const format of ['Markdown','JSON']){
+      page.once('dialog',d=>d.accept());
+      await history.getByText('Copy '+format,{exact:true}).first().click();
+      await history.getByText(format+' copied',{exact:true}).first().waitFor();
+      const copied=await page.evaluate(()=>window.copiedLog);
+      if(format==='JSON')assert.deepEqual(JSON.parse(copied),evidence);
+      else {
+        assert.ok(copied.includes('Turn 4 · finish · Final answer'));
+        assert.ok(copied.includes('Approved changes'));
+        assert.ok(copied.includes(JSON.stringify(evidence,null,2).split('\n').map(line=>'    '+line).join('\n')));
+      }
+    }
+    console.log('PASS copied Markdown and JSON match downloaded history');
     assert.equal(evidence.actions[0].topic,'ai');
     assert.equal(evidence.metrics.successful,3);
     assert.equal(evidence.log.length,4);
@@ -261,6 +278,7 @@ const server=http.createServer(async(req,res)=>{
     await dialog.getByText('Captured thread verified',{exact:true}).first().waitFor();
     page.once('dialog',d=>d.accept());
     await dialog.getByText(/Transcript verified/).first().waitFor();
+    await dialog.getByRole('button',{name:'Copy Markdown',exact:true}).waitFor();
     const [file]=await Promise.all([page.waitForEvent('download'),inside('Export agent log')]);
     const saved=JSON.parse(fs.readFileSync(await file.path(),'utf8'));
     assert.equal(saved.log[1].result.parts[1].text,'Stored continuation');

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tweetverse",
-  "version": "1.31.4",
+  "version": "1.31.5",
   "description": "Save X posts and threads into a searchable collection of people and topics.",
   "permissions": [
     "activeTab",
