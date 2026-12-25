@@ -60,26 +60,44 @@ export function transcriptComplete(run) {
         Object.keys(a).length === Object.keys(b).length &&
         Object.keys(a).every((key) => Object.hasOwn(b, key) && same(a[key], b[key])),
     );
+  // Invalid model replies are recoverable. Only dispatched or parsed calls
+  // must match a structured reply. Keep the raw invalid reply in history.
+  function matchesReply(entry) {
+    if (typeof entry.response !== 'string' || entry.modelError) return false;
+    if (!entry.call) return Boolean(entry.result.error && !entry.toolStarted);
+    const reply = JSON.parse(entry.response);
+    return typeof reply.purpose === 'string' && reply.purpose === entry.purpose &&
+      same(reply.action, entry.call) && Boolean(entry.toolStarted || entry.result.error);
+  }
+
   try {
+    const instructions = log[0].request.instructions;
+    const final = log.at(-1);
     return (
+      typeof instructions === 'string' && instructions.length > 0 &&
+      final.toolStarted === true && !final.result.error &&
+      answer.summary === final.call.summary && same(answer.picks, final.call.picks) &&
       log.at(-1).call.name === 'finish' &&
       same(answer, log.at(-1).result) &&
       log.some((e) => e.toolStarted && e.call.name !== 'finish' && !e.result.error) &&
       log.every((entry, i) => {
-        const { history, step, goal: requestGoal } = JSON.parse(entry.prompt);
+        const { history, step, goal: requestGoal, instructions: policy } = JSON.parse(entry.prompt);
         return (
           entry.step === i + 1 &&
           step === entry.step &&
           requestGoal === goal &&
-          entry.response !== undefined &&
+          policy === instructions &&
+          same(entry.request, { instructions, goal, step }) &&
           entry.result &&
-          entry.callId &&
+          entry.callId === 'turn-' + step &&
           entry.responseSchema &&
-          (entry.result.error || same(JSON.parse(entry.response).action, entry.call)) &&
+          matchesReply(entry) &&
           Array.isArray(history) &&
           history.length === i &&
           history.every(
             (previous, j) =>
+              previous.step === log[j].step &&
+              previous.purpose === log[j].purpose &&
               previous.callId === log[j].callId &&
               previous.response === log[j].response &&
               same(previous.call, log[j].call) &&

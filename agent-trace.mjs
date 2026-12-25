@@ -58,7 +58,7 @@ export function traceRow(entry) {
   const prior = entry.step - 1;
   let outcome = 'Model → tool';
   if (entry.modelError) outcome = 'Request failed';
-  else if (entry.result?.error) outcome = 'Rejected';
+  else if (entry.result?.error) outcome = entry.toolStarted ? 'Tool error' : 'Rejected before execution';
   else if (entry.call?.name === 'finish') outcome = 'Final answer';
   else if (!entry.result) outcome = 'Unfinished';
   details.append(

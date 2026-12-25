@@ -1,6 +1,10 @@
 # Assignment 3 · Organize and rediscover saved posts
 
-These two exports came from the unpacked extension in isolated Chromium with fictional posts and live OpenAI gpt-4.1-mini via the local companion. The same browser profile persisted the approved topic across a page reload.
+[Session 3 compliance matrix and offline test scope](verification.md)
+
+## Historical Chrome evidence · v1.31.0
+
+The project records these two exports as coming from the unpacked extension in isolated Chromium with fictional posts and live OpenAI gpt-4.1-mini via the local companion. The same browser profile persisted the approved topic across a page reload.
 
 | Run | Model turns | Successful tool calls | Tools in order |
 | --- | --- | --- | --- |
@@ -13,7 +17,7 @@ The score counts tool calls that returned without an error. It measures executio
 
 ## Earlier development runs
 
-These live API runs used fictional fixtures in Node before the current Chrome UI and tool constraints.
+These four historical Node examples use fictional fixtures. They retain request metadata, raw replies, actions and results. They lack the exact per-turn prompt and schema snapshots of the Chrome exports. Use the Chrome pair above to inspect full conversation history. Offline replay verifies recorded content and cannot establish provider provenance.
 
 | Recorded example | Actual tool sequence before final answer | Outcome |
 |---|---|---|
@@ -24,7 +28,7 @@ These live API runs used fictional fixtures in Node before the current Chrome UI
 
 ## Verification
 
-Run `node --test tests/*.test.mjs` offline. The separate `node tests/provider-browser.cjs` check requires Playwright and Chromium and uses simulated servers. The optional `node benchmarks/assignment3/run.mjs` uses OPENAI_API_KEY, incurs charges and creates a timestamped directory for the earlier research scenarios.
+Run `node --test tests/*.test.mjs` offline. The separate `node tests/provider-browser.cjs --offline` check requires Playwright and Chromium and uses simulated servers. The optional `node benchmarks/assignment3/run.mjs` uses OPENAI_API_KEY, incurs charges and creates a timestamped directory for the earlier research scenarios.
 
 [Requirements](requirements.md) · [Product vision](../../PRODUCT-VISION.md)
 

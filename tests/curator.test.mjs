@@ -219,6 +219,22 @@ test('transcript indicator accepts genuine retries and flags missing or mismatch
     (run) => (run.answer.summary = 'changed'),
     (run) => (run.log[2].prompt = 'invalid'),
     (run) => (run.status = 'Stopped'),
+    (run) => (run.log.at(-1).callId = 'duplicate'),
+    (run) => (run.log.at(-1).purpose = 'changed'),
+    (run) => (run.log.at(-1).request.goal = 'different goal'),
+    (run) => (run.log.at(-1).toolStarted = false),
+    (run) => {
+      const last = run.log.at(-1);
+      const prompt = JSON.parse(last.prompt);
+      prompt.instructions = 'altered instructions';
+      last.prompt = JSON.stringify(prompt);
+    },
+    (run) => {
+      const last = run.log.at(-1);
+      const prompt = JSON.parse(last.prompt);
+      prompt.history[0].purpose = 'changed';
+      last.prompt = JSON.stringify(prompt);
+    },
   ]) {
     const altered = structuredClone(sample);
     change(altered);
@@ -258,4 +274,38 @@ test('every tool has a named closed schema, descriptions and a recoverable error
     }
     assert.throws(() => libraryTools(demoLibrary())(turn({ name })), /exactly these fields/);
   }
+});
+
+test('a malformed reply followed by recovery remains verifiable', async () => {
+  const { transcriptComplete } = await import('../agent-evidence.mjs');
+  const responses = ['bad JSON', JSON.stringify(turn(search('absent'))), JSON.stringify(turn(finish()))];
+  const log = [];
+  const answer = await run([], { log, model: async () => responses.shift() });
+  assert.equal(transcriptComplete({ status:'Completed', goal:'Search', answer, log }), true);
+});
+
+test('all six fictional evidence files match the README tool order and recorded replies', async () => {
+  const read = name => readFile(new URL('../benchmarks/assignment3/' + name, import.meta.url), 'utf8');
+  const rows = (await read('README.md')).split('\n');
+  const tools = new Set();
+  for (const name of ['chrome-organize', 'chrome-retrieve', 'research-bridge', 'example-1', 'example-2', 'example-3']) {
+    const file = name + '.json';
+    const { log, goal } = JSON.parse(await read(file));
+    const row = rows.find(line => line.startsWith('|') && line.includes('](' + file + ')'));
+    assert.ok(row, file);
+    const column = row.split('|').find(cell => cell.includes('→'));
+    const sequence = column.trim().split(' → ').flatMap(label => {
+      const [tool, count] = label.split(' ');
+      return count === 'twice' ? [tool, tool] : [tool];
+    });
+    assert.deepEqual(log.map(entry => entry.call.name), [...sequence, 'finish'], file);
+    sequence.forEach(tool => tools.add(tool));
+    for (const [index, entry] of log.entries()) {
+      assert.equal(entry.request.goal, goal);
+      assert.equal(entry.step, index + 1);
+      assert.deepEqual(JSON.parse(entry.response).action, entry.call);
+      assert.ok(entry.result);
+    }
+  }
+  assert.equal(tools.size, 7);
 });

@@ -23,6 +23,7 @@ if(!build){
 }
 const id=crypto.createHash('sha256').update(root).digest('hex').slice(0,32).replace(/./g,n=>String.fromCharCode(97+parseInt(n,16)));
 const calls=[];
+const threadExchanges=[];
 let releaseSecondTurn;
 const secondTurn=new Promise(resolve=>{releaseSecondTurn=resolve;});
 const server=http.createServer(async(req,res)=>{
@@ -63,6 +64,8 @@ const server=http.createServer(async(req,res)=>{
       {name:'finish',summary:'Captured thread verified',picks:[{id:'300',topic:'',reason:'Stored continuation'}]}
     ];
     content=JSON.stringify({purpose:'Inspect saved thread',action:steps[input.step-1]});
+    const [prompt,inlineSchema]=text.split('\nReturn only JSON matching this schema: ');
+    threadExchanges.push({prompt,schema:body.format??JSON.parse(inlineSchema),content});
   }
   if(req.url==='/api/chat')return res.end(JSON.stringify({message:{content},done:true})+'\n');
   res.end('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\ndata: [DONE]\n\n');
@@ -342,11 +345,20 @@ const server=http.createServer(async(req,res)=>{
     assert.equal(saved.log[1].result.parts[1].text,'Stored continuation');
     assert.equal(saved.metrics.successful,3);
     assert.deepEqual(saved.answer,saved.log.at(-1).result);
+    assert.equal(threadExchanges.length,4);
+    assert.equal(saved.log.length,threadExchanges.length);
     for(const [index,step] of saved.log.entries()){
+      const exchange=threadExchanges[index];
+      assert.equal(step.prompt,exchange.prompt);
+      assert.deepEqual(step.responseSchema,exchange.schema);
+      assert.equal(step.response,exchange.content);
       const prompt=JSON.parse(step.prompt);
       assert.equal(prompt.goal,saved.goal);
       assert.equal(prompt.history.length,index);
       prompt.history.forEach((prev,j)=>{
+        assert.equal(prev.step,j+1);
+        assert.equal(prev.callId,saved.log[j].callId);
+        assert.equal(prev.purpose,saved.log[j].purpose);
         assert.equal(prev.response,saved.log[j].response);
         assert.deepEqual(prev.call,saved.log[j].call);
         assert.deepEqual(prev.result,saved.log[j].result);

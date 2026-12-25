@@ -13,3 +13,5 @@ node_modules/
 tweetverse-ai-plain-PRIVATE*.json
 tweetverse-ai-encrypted-backup*.json
 tweetverse-agent-*.json
+
+/SKYDIVE-HANDOFF.md

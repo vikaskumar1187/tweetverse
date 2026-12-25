@@ -4,7 +4,7 @@ A personal X knowledge library for collecting, organizing and rediscovering post
 
 ## Assignment 3 · Personal research agent
 
-[Offline review and limitations](benchmarks/assignment3/offline-review.md)
+[Current Session 3 audit](benchmarks/assignment3/verification.md) · [Earlier packaging review](benchmarks/assignment3/offline-review.md)
 
 **Spending limits**. A blank field allows an uncapped run. Entering a required USD ceiling blocks dispatch because no current provider adapter verifies an all-in billing bound. The ten-turn limit and 2,000-token OpenAI output limit per curation request control workload only. Displayed costs are estimates.
 
