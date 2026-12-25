@@ -466,3 +466,13 @@ body:has(.ai-workspace[open]) .dashboard { max-width: none; margin-left: 0; marg
 .agent-history {border:1px solid var(--line);border-radius:10px;padding:0 12px}
 .curator .ai-body>.secondary {justify-self:start}
 @media(max-width:750px){.agent-grid,.agent-results{grid-template-columns:1fr}}
+
+.agent-progress:not(:empty) {
+  padding: 10px 14px;
+  border-left: 3px solid #147762;
+  background: #fff;
+  color: #194e40;
+  font-weight: 600;
+}
+.agent-step[open] > summary { color: #146653; }
+.agent-step { scroll-margin-block: 16px; }

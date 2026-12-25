@@ -14,6 +14,8 @@ fs.writeFileSync(path.join(root,'manifest.json'),JSON.stringify(manifest));
 process.on('exit',()=>fs.rmSync(root,{recursive:true,force:true}));
 const id=crypto.createHash('sha256').update(root).digest('hex').slice(0,32).replace(/./g,n=>String.fromCharCode(97+parseInt(n,16)));
 const calls=[];
+let releaseSecondTurn;
+const secondTurn=new Promise(resolve=>{releaseSecondTurn=resolve;});
 const server=http.createServer(async(req,res)=>{
   let raw='';for await(const chunk of req)raw+=chunk;
   const body=JSON.parse(raw||'{}');
@@ -34,6 +36,7 @@ const server=http.createServer(async(req,res)=>{
   let content=JSON.stringify(answer);
   if(text.includes('classify untagged bookmarks only')){
     const input=JSON.parse(text.split('\nReturn only JSON matching this schema:')[0]);
+    if(input.step===2)await secondTurn;
     const steps=[
       {name:'search_tweets',query:'',author:'',since:'',through:''},
       {name:'check_saved_tweets',ids:['400']},
@@ -190,10 +193,27 @@ const server=http.createServer(async(req,res)=>{
     await picker.selectOption('classify');
     assert.equal(calls.length,beforeDraft);
     console.log('PASS editable starter prompts, custom drafts and no automatic AI calls');
+    await dialog.getByLabel('Follow live steps').check();
     await dialog.getByText(/1 untagged bookmark stored/).waitFor();
     await inside('Run agent');
+    try{
+      await dialog.locator('.agent-progress').filter({hasText:'Turn 2 of 10'}).waitFor();
+      const first=dialog.locator('.agent-activity .agent-step[open]');
+      await first.getByText('Result',{exact:true}).waitFor();
+      assert.match(await first.innerText(),/search_tweets/);
+      assert.match(await first.innerText(),/400/);
+    }finally{ releaseSecondTurn(); }
     await dialog.getByText('One relevant bookmark',{exact:true}).waitFor();
     assert.equal(await dialog.locator('.agent-activity .agent-step').count(),4);
+    const steps=dialog.locator('.agent-activity .agent-step');
+    assert.equal(await steps.last().getAttribute('open'),'');
+    await steps.nth(1).locator('summary').first().click();
+    await steps.nth(1).getByText('Action and arguments',{exact:true}).waitFor();
+    await steps.nth(1).getByText('Result',{exact:true}).waitFor();
+    await steps.nth(1).getByText('Available tools and schemas').click();
+    await steps.nth(1).getByText('Full prompt with prior turns').click();
+    assert.match(await steps.nth(1).innerText(),/search_tweets/);
+    console.log('PASS follow live steps, action arguments, results, schema and prior turns');
     const readBookmarks=()=>page.evaluate(()=>chrome.storage.local.get(['post:400','post:401']));
     const beforeApply=await readBookmarks();
     assert.deepEqual(beforeApply['post:400'].topics,[]);
