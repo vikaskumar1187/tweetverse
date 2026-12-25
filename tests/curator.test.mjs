@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { libraryTools, runCurator } from '../curator.mjs';
-import { demoLibrary, examples } from '../benchmarks/curator-history/fixtures.mjs';
+import { demoLibrary } from './curator-fixtures.mjs';
 
 const search = (query = '', since = '') => ({
   name: 'search_tweets',
@@ -114,20 +113,30 @@ test('the missed long MCP query finds the implementation link in a continuation'
   );
 });
 
-test('all recorded live actions replay with valid evidence after search improvements', async () => {
-  for (const [index, goal] of examples.entries()) {
-    const { log } = JSON.parse(
-      await readFile(
-        new URL('../benchmarks/curator-history/example-' + (index + 1) + '.json', import.meta.url),
-      ),
-    );
-    const today = log[0].request.instructions.match(/\d{4}-\d\d-\d\d/)[0];
-    const library = demoLibrary(index, today);
-    let step = 0;
-    const result = await run([], { library, goal, today, model: async () => log[step++].response });
-    assert.deepEqual(result, log.at(-1).result);
-    assert.equal(step, log.length);
-  }
+// Build transcripts from fictional inputs so the tests exercise the current runtime.
+async function researchRun() {
+  const log = [];
+  const ids = ['101','102'];
+  const actions = [
+    search('MCP'), search('Model Context Protocol'),
+    {name:'get_tweet_thread',id:'101'},
+    {name:'extract_resources',ids:['107','102']},
+    {name:'check_saved_tweets',ids:['107']},
+    {name:'check_saved_tweets',ids},
+    {name:'create_reading_list',title:'MCP examples',ids},
+    finish(ids.map(id=>({id,reason:'Implementation',topic:''}))),
+  ];
+  const answer = await run(actions,{log});
+  return {status:'Completed',goal:'Search',log,answer};
+}
+
+test('research recovers from a continuation ID and drafts both root posts in order', async () => {
+  const {log,answer} = await researchRun();
+  assert.equal(log.length,8);
+  assert.match(log[4].result.error,/unique search/);
+  assert.deepEqual(log.flatMap(e=>e.result.error ? [e.step] : []),[5]);
+  assert.deepEqual(answer.picks.map(p=>p.id),['101','102']);
+  assert.deepEqual(answer.draft.ids,['101','102']);
 });
 
 test('continuation IDs can provide links only after thread inspection', () => {
@@ -138,19 +147,6 @@ test('continuation IDs can provide links only after thread inspection', () => {
   execute(turn({ name: 'get_tweet_thread', id: '101' }));
   assert.equal(execute(turn(action))[0].links[0].host, 'github.com');
   assert.throws(() => execute(turn({ name: 'check_saved_tweets', ids: ['107'] })), /unique search/);
-});
-
-test('environment bridge research transcript replays both recommendations', async () => {
-  const { log, goal } = JSON.parse(
-    await readFile(new URL('../benchmarks/curator-history/research-bridge.json', import.meta.url)),
-  );
-  const today = log[0].request.instructions.match(/\d{4}-\d\d-\d\d/)[0];
-  const answer = await run(
-    log.map((e) => e.call),
-    { today, goal, library: demoLibrary(0, today) },
-  );
-  assert.deepEqual(answer, log.at(-1).result);
-  assert.equal(answer.picks.length, 2);
 });
 
 test('topic and account branches intersect within the visible collection', () => {
@@ -179,14 +175,16 @@ test('topic and account branches intersect within the visible collection', () =>
   );
 });
 
-test('Chrome exports preserve every previous response and tool result', async () => {
-  for (const phase of ['organize', 'retrieve']) {
-    const { log, metrics } = JSON.parse(
-      await readFile(
-        new URL('../benchmarks/curator-history/chrome-' + phase + '.json', import.meta.url),
-      ),
-    );
-    assert.equal(log.length, metrics.modelCalls);
+test('organization and retrieval preserve previous responses, tool results and schemas', async () => {
+  const library = demoLibrary(1);
+  library.organize = true;
+  library.people = [{handle:'sample',topics:['researchers → applied ai']}];
+  const organized = [];
+  await run([search(),{name:'check_saved_tweets',ids:['103','104']},
+    {name:'get_topic_hierarchy',query:''},finish([{id:'103',topic:'AI → Agents → Tools',reason:'Tools'}])],
+    {library,log:organized});
+  assert.equal(organized.length,4);
+  for (const log of [organized,(await researchRun()).log]) {
     for (const [i, entry] of log.entries()) {
       const { history } = JSON.parse(entry.prompt);
       assert.equal(history.length, i);
@@ -196,10 +194,10 @@ test('Chrome exports preserve every previous response and tool result', async ()
       });
       const options = entry.responseSchema.properties.action.anyOf;
       assert.ok(options.some((o) => o.properties.name.enum.includes(entry.call.name)));
-      if (phase === 'organize' && i === 3) {
+      if (log === organized && i === 3) {
         const topics = options.find((o) => o.properties.name.enum.includes('finish')).properties
           .picks.items.properties.topic.enum;
-        assert.ok(topics.includes('ai → agents → tool use'));
+        assert.ok(topics.includes('AI → Agents → Tools'));
         assert.ok(!topics.includes('researchers → applied ai'));
       }
     }
@@ -208,9 +206,7 @@ test('Chrome exports preserve every previous response and tool result', async ()
 
 test('transcript indicator accepts genuine retries and flags missing or mismatched evidence', async () => {
   const { transcriptComplete } = await import('../agent-evidence.mjs');
-  const sample = JSON.parse(
-    await readFile(new URL('../benchmarks/curator-history/chrome-retrieve.json', import.meta.url)),
-  );
+  const sample = await researchRun();
   assert.equal(transcriptComplete(sample), true);
   for (const change of [
     (run) => run.log.splice(1, 1),
@@ -282,30 +278,4 @@ test('a malformed reply followed by recovery remains verifiable', async () => {
   const log = [];
   const answer = await run([], { log, model: async () => responses.shift() });
   assert.equal(transcriptComplete({ status:'Completed', goal:'Search', answer, log }), true);
-});
-
-test('all six fictional evidence files match the README tool order and recorded replies', async () => {
-  const read = name => readFile(new URL('../benchmarks/curator-history/' + name, import.meta.url), 'utf8');
-  const rows = (await read('README.md')).split('\n');
-  const tools = new Set();
-  for (const name of ['chrome-organize', 'chrome-retrieve', 'research-bridge', 'example-1', 'example-2', 'example-3']) {
-    const file = name + '.json';
-    const { log, goal } = JSON.parse(await read(file));
-    const row = rows.find(line => line.startsWith('|') && line.includes('](' + file + ')'));
-    assert.ok(row, file);
-    const column = row.split('|').find(cell => cell.includes('→'));
-    const sequence = column.trim().split(' → ').flatMap(label => {
-      const [tool, count] = label.split(' ');
-      return count === 'twice' ? [tool, tool] : [tool];
-    });
-    assert.deepEqual(log.map(entry => entry.call.name), [...sequence, 'finish'], file);
-    sequence.forEach(tool => tools.add(tool));
-    for (const [index, entry] of log.entries()) {
-      assert.equal(entry.request.goal, goal);
-      assert.equal(entry.step, index + 1);
-      assert.deepEqual(JSON.parse(entry.response).action, entry.call);
-      assert.ok(entry.result);
-    }
-  }
-  assert.equal(tools.size, 7);
 });

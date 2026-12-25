@@ -1,8 +1,3 @@
-export const examples=[
-  'Find MCP implementation examples with GitHub links. Also search for Model Context Protocol, inspect stored thread context and prepare a reading list.',
-  'Find unorganized AI bookmarks. Suggest matching existing topics for the untagged posts.',
-  'Find five posts about AI agents from today only. If there are fewer, tell me how many and offer to expand the date range.'
-];
 export function demoLibrary(index=0,today=new Date().toISOString().slice(0,10)){
   const owner='sample';
   function row(id,text,options={}){
