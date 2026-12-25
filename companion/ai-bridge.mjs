@@ -14,6 +14,11 @@ export function createAiBridge(env = process.env, fetcher = fetch) {
     if (!validSecret(token) || token.length < 32 || Buffer.byteLength(auth) !== Buffer.byteLength(expected) ||
         !timingSafeEqual(Buffer.from(auth), Buffer.from(expected))) return send(403, {error: 'Configure the local AI bridge token.'});
     if (request.method !== 'POST' || request.headers['x-tweetverse'] !== 'ai-bridge') return send(405, {error: 'Unsupported AI bridge method.'});
+    if (new URL(request.url,'http://127.0.0.1:43127').pathname === '/ai/status') {
+      const available = Object.fromEntries(Object.entries(environmentNames)
+        .map(([provider, variable]) => [provider, validSecret(env[variable])]));
+      return send(200, {available});
+    }
     const controller = new AbortController();
     response.on('close', () => controller.abort());
     try {
@@ -35,7 +40,7 @@ export function createAiBridge(env = process.env, fetcher = fetch) {
         catch(error) { return send([400,401,403,404,429].includes(error.status)?error.status:502,{error:'Provider model discovery failed.'}); }
       }
       if (!Object.hasOwn(environmentNames, input.provider) || typeof input.prompt !== 'string' ||
-        input.prompt.length > 100_000 || !['analysis','chat','topic','topic_resolution','connection_test'].includes(input.schemaName) ||
+        input.prompt.length > 100_000 || !['analysis','chat','topic','topic_resolution','connection_test','curator'].includes(input.schemaName) ||
         !input.schema || typeof input.schema !== 'object'||Array.isArray(input.schema)) return send(400, {error: 'Invalid AI request.'});
       let target;
       try{target=validateTarget({provider:input.provider,displayName:'Environment model',model:input.model});}

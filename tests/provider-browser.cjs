@@ -1,0 +1,190 @@
+// Run with Playwright installed, using an isolated Chromium profile and simulated servers.
+const {chromium}=require('playwright');
+const http=require('node:http'),crypto=require('node:crypto'),path=require('node:path'),assert=require('node:assert/strict');
+const fs=require('node:fs');
+const repo=path.resolve(__dirname,'..');
+const root=fs.mkdtempSync(path.join(repo,'.provider-browser-'));
+for(const name of fs.readdirSync(repo).filter(n=>/\.(mjs|css|html)$/.test(n)))fs.copyFileSync(path.join(repo,name),path.join(root,name));
+fs.mkdirSync(path.join(root,'benchmarks/session-2'),{recursive:true});
+fs.copyFileSync(path.join(repo,'benchmarks/session-2/fixtures.mjs'),path.join(root,'benchmarks/session-2/fixtures.mjs'));
+const manifest=require('../manifest.json');
+manifest.host_permissions=['http://127.0.0.1/*'];
+manifest.optional_host_permissions=manifest.optional_host_permissions.filter(item=>!manifest.host_permissions.includes(item));
+fs.writeFileSync(path.join(root,'manifest.json'),JSON.stringify(manifest));
+process.on('exit',()=>fs.rmSync(root,{recursive:true,force:true}));
+const id=crypto.createHash('sha256').update(root).digest('hex').slice(0,32).replace(/./g,n=>String.fromCharCode(97+parseInt(n,16)));
+const calls=[];
+const server=http.createServer(async(req,res)=>{
+  let raw='';for await(const chunk of req)raw+=chunk;
+  const body=JSON.parse(raw||'{}');
+  calls.push([req.url,body.model]);
+  res.setHeader('Access-Control-Allow-Origin','*');
+  res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization');
+  if(req.method==='OPTIONS')return res.end();
+  if(req.url==='/api/tags')return res.end(JSON.stringify({models:[{name:'local:a'},{name:'local:b'}]}));
+  if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'custom-a'},{id:'custom-b'}]}));
+  const text=body.messages?.[0]?.content||'';
+  const topicSuggestions=[{kind:'review',topicId:'',name:'',parentId:''}];
+  const answer=text.includes('Answer the question using')?{answer:'Simulated chat response',topicSuggestions}:
+    text.includes('Classify the tweet only')?{topicSuggestions}:
+    text.includes('Reuse an existing topic')?{decision:'review',topicId:'',name:'',parentId:'',reason:'Sample'}:text.includes('status equal to ok')?{status:'ok'}:text.includes('You curate local posts')?
+    {purpose:'Search',action:text.includes('"step":2')?{name:'finish',summary:'No sample results',picks:[]}:
+    {name:'search_tweets',query:'no results',author:'',since:'',through:''}}:
+    {summary:'Sample',keyPoints:['Sample'],practicalRelevance:'Sample',topicSuggestions:[{kind:'review',topicId:'',name:'',parentId:''}]};
+  let content=JSON.stringify(answer);
+  if(text.includes('classify untagged bookmarks only')){
+    const input=JSON.parse(text.split('\nReturn only JSON matching this schema:')[0]);
+    const steps=[
+      {name:'search_tweets',query:'',author:'',since:'',through:''},
+      {name:'check_saved_tweets',ids:['400']},
+      {name:'get_topic_hierarchy',query:''},
+      {name:'finish',summary:'One relevant bookmark',picks:[{id:'400',topic:'ai',reason:'About AI agents'}]}
+    ];
+    content=JSON.stringify({purpose:'Review bookmarks',action:steps[input.step-1]});
+  }
+  if(req.url==='/api/chat')return res.end(JSON.stringify({message:{content},done:true})+'\n');
+  res.end('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\ndata: [DONE]\n\n');
+});
+(async()=>{
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  const local='http://127.0.0.1:'+server.address().port;
+  const ctx=await chromium.launchPersistentContext('',{headless:true,channel:'chromium',args:['--disable-extensions-except='+root,'--load-extension='+root]});
+  const page=await ctx.newPage();
+  page.setDefaultTimeout(4500);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  try{
+    const pairing='simulated-pairing-token-for-tests-only';
+    await page.route('http://127.0.0.1:43127/ai/**',route=>{
+      const request=route.request();
+      if(request.headers().authorization!=='Bearer '+pairing)return route.fulfill({status:403,json:{}});
+      if(request.url().endsWith('/status'))return route.fulfill({json:{available:{openai:true,gemini:false,openrouter:false}}});
+      if(request.url().endsWith('/models'))return route.fulfill({json:{models:[{id:'gpt-4.1-mini',name:'Demo OpenAI'}]}});
+      return route.fulfill({contentType:'text/event-stream',body:'data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify({status:'ok'})}}]})+'\n\n'});
+    });
+    await page.goto('chrome-extension://'+id+'/shelf.html');
+    await click('Curate with AI');
+    await click('Set up AI provider');
+    const dialog=page.locator('dialog[open]').first();
+    const inside=name=>dialog.getByRole('button',{name,exact:true}).click();
+    await dialog.getByPlaceholder('Enter local bridge token').fill('invalid'.repeat(6));
+    await inside('Pair & check');
+    await dialog.getByText(/Pairing failed/).waitFor();
+    await dialog.getByPlaceholder('Enter local bridge token').fill(pairing);
+    await inside('Pair & check');
+    await inside('Use OpenAI');
+    await dialog.getByText('Refresh models',{exact:true}).waitFor();
+    await inside('Test & save');
+    await dialog.getByText(/Saved · Last tested/).waitFor();
+    console.log('PASS rejected bad pairing, paired with simulated companion and saved cloud model');
+    await inside('Connections');
+    for(const [start,url,model] of [['Local server',local,'local:a'],['Custom provider',local+'/v1','custom-a']]){
+      await inside(start);
+      await dialog.locator('input[type=url]').fill(url);
+      await inside('Load models');
+      await dialog.getByText('Refresh models',{exact:true}).waitFor();
+      await dialog.locator('.ai-model-catalog select').first().selectOption(model);
+      await dialog.getByText('Use as default',{exact:true}).locator('input').check();
+      await inside('Test connection');
+      await dialog.getByText('Save changes',{exact:true}).waitFor();
+      await inside('Save changes');
+      await dialog.getByText(/Saved · Last tested/).waitFor();
+      console.log('Verified and saved',model);
+      await inside('Connections');
+    }
+    await inside('Close');
+    await dialog.getByText('Run agent',{exact:true}).waitFor();
+    await inside('Close');
+    await page.reload();
+    await click('Curate with AI');
+    assert.match(await dialog.locator('select[aria-label="AI model"]').inputValue(),/custom-a/);
+    await dialog.getByText('More models',{exact:true}).click();
+    await dialog.getByPlaceholder('Search providers and models').fill('local:b');
+    await dialog.locator('.model-results button').first().click();
+    await dialog.getByLabel('Search source').selectOption('feed');
+    await inside('Run agent');
+    await dialog.getByText('No sample results',{exact:true}).waitFor();
+    await inside('Close');
+    await page.evaluate(async()=>{
+      const bookmark=(id,owner)=>({id,handle:'sample',url:'https://x.com/sample/status/'+id,text:'How AI agents use tools',
+        date:new Date().toISOString(),bookmarkOwners:[owner],topics:[],disposition:'new',note:'Keep my notes'});
+      await chrome.storage.local.set({'ui:x-account':'reader','post-topics':['ai'],'post:400':bookmark('400','reader'),'post:401':bookmark('401','other')});
+    });
+    await page.reload();
+    const pagesBefore=ctx.pages().length;
+    await click('Curate with AI');
+    await inside('Organize my saved bookmarks');
+    await dialog.getByText(/1 untagged bookmark stored/).waitFor();
+    await inside('Run agent');
+    await dialog.getByText('One relevant bookmark',{exact:true}).waitFor();
+    assert.equal(await dialog.locator('.agent-activity .agent-step').count(),4);
+    const readBookmarks=()=>page.evaluate(()=>chrome.storage.local.get(['post:400','post:401']));
+    const beforeApply=await readBookmarks();
+    assert.deepEqual(beforeApply['post:400'].topics,[]);
+    await inside('Apply topic');
+    await dialog.getByText('Topic saved locally').waitFor();
+    const afterApply=await readBookmarks();
+    assert.deepEqual(afterApply['post:400'],{...beforeApply['post:400'],topics:['ai']});
+    assert.deepEqual(afterApply['post:401'],beforeApply['post:401']);
+    assert.equal(ctx.pages().length,pagesBefore);
+    await inside('Close');
+    await page.reload();
+    await click('Curate with AI');
+    await dialog.getByText('Run history & evidence',{exact:true}).click();
+    const history=dialog.locator('.agent-history');
+    await history.getByText('Export full log',{exact:true}).first().waitFor({state:'attached'});
+    await history.locator('div > details').first().locator('summary').first().click();
+    await history.getByText('Your decisions',{exact:true}).waitFor();
+    page.once('dialog',d=>d.accept());
+    const [download]=await Promise.all([page.waitForEvent('download'),history.getByText('Export full log',{exact:true}).first().click()]);
+    const raw=fs.readFileSync(await download.path(),'utf8');
+    const evidence=JSON.parse(raw);
+    assert.equal(evidence.actions[0].topic,'ai');
+    assert.equal(evidence.metrics.successful,3);
+    assert.equal(evidence.log.length,4);
+    assert.equal(JSON.parse(evidence.log[3].prompt).history.length,3);
+    assert.ok(!raw.includes(pairing));
+    await inside('Close');
+    console.log('PASS provider setup, four-turn bookmark review, explicit approval, reload, score and JSON export');
+    await click('Compare models');
+    await dialog.getByText('More models',{exact:true}).nth(1).waitFor();
+    assert.equal(await dialog.getByText('More models',{exact:true}).count(),2);
+    await dialog.getByText('More models',{exact:true}).nth(1).click();
+    await dialog.locator('.more-models[open] .model-results button').filter({hasText:'local:a'}).first().click();
+    await inside('Run six tasks on both models');
+    await dialog.getByText(/Run finished/).waitFor({timeout:15000});
+    const records=await page.evaluate(async()=>(await chrome.storage.local.get('ai:benchmark-results'))['ai:benchmark-results']);
+    assert.equal(records.length,2);
+    assert.ok(records.every(record=>record.cases.length===6 && record.cases.every(item=>!item.error)));
+    await inside('Close');
+    await page.evaluate(async()=>{
+      const post={id:'300',url:'https://x.com/sample/status/300',handle:'sample',text:'Example for model switching',date:new Date().toISOString()};
+      await chrome.storage.local.set({'post:300':{...post,posts:[post],topics:[],disposition:'liked'}});
+    });
+    await click('My Feed');
+    await click('✦ Analyze');
+    for(const [tab,action,model] of [['Analyze','Analyze tweet','local:b'],['Chat','Send question','custom-b'],['Suggest topic','Find suggested topics','local:a']]){
+      await inside(tab);
+      await dialog.getByText('More models',{exact:true}).click();
+      await dialog.getByPlaceholder('Search providers and models').fill(model);
+      await dialog.locator('.model-results button').filter({hasText:new RegExp('^'+model+'( |$)')}).first().click();
+      if(tab==='Chat')await dialog.locator('textarea:visible').fill('What is this?');
+      const before=calls.length;
+      await inside(action);
+      const expected=['Analyze','Chat','Suggest topic'].indexOf(tab)+1;
+      await dialog.getByText('AI results & measurements · '+expected,{exact:true}).waitFor();
+      assert.ok(calls.length>before);
+      assert.equal(calls[before][1],model);
+      const run=await page.evaluate(async()=>(await chrome.storage.local.get('ai:workspace:300'))['ai:workspace:300'].runs[0]);
+      assert.equal(run.error,undefined);
+      console.log('PASS',tab,model);
+    }
+    assert.deepEqual(errors,[]);
+    assert.ok(calls.some(([route,model])=>route==='/api/chat'&&model==='local:b'));
+    console.log('PASS persistence, switching, curation, comparison',calls.length,'local requests');
+  }catch(error){
+    console.log(errors,calls.slice(-5),(await page.locator('dialog[open]').innerText({timeout:1000}).catch(()=>'' )).slice(-850));
+    throw error;
+  }finally{await ctx.close();}
+})().catch(e=>{console.error(e.message);process.exitCode=1;}).finally(()=>server.close());

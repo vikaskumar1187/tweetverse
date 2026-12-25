@@ -1,10 +1,11 @@
+import {moreModels} from './ai-more-models.mjs';
 import {stopBenchmarkAfter} from './ai-errors.mjs';
 import {createRunTrace,validationCounts,downloadEvidence} from './ai-run-trace.mjs';
 import {runtimeModels, runtimeModelId, runtimeModelLabel, verifyRuntimeModel} from './ai-runtime-models.mjs';
 import {cases, paths} from './benchmarks/session-2/fixtures.mjs';
 import {analyzeTweet} from './ai-analysis.mjs';
 import {summarizeUsage} from './ai-usage.mjs';
-import {targetOrigin} from './ai-config.mjs';
+import {targetOrigin,permissionFor} from './ai-config.mjs';
 import {element as el} from './catalog.mjs';
 
 const median = values => {
@@ -42,7 +43,9 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
     const selectors = [el('select'), el('select')];
     for (const select of selectors) select.append(...usable.map(option =>
       new Option(runtimeModelLabel(option, config.defaultId, config.targets.find(target => target.id === config.defaultId)?.model), runtimeModelId(option.target))));
-    if (usable.length > 1) selectors[1].selectedIndex = 1;
+    const primary=usable.find(o=>o.target.id===config.defaultId)??usable[0];
+    if(primary)selectors[0].value=runtimeModelId(primary.target);
+    if(usable.length>1)selectors[1].value=runtimeModelId(usable.find(o=>o!==primary).target);
     const taskMode=el('select');
     taskMode.append(new Option('Analyze · assignment baseline','analysis'),new Option('Chat · same question','chat'),new Option('Suggest topic','topic'));
     const feedback = status();
@@ -50,19 +53,23 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
     const preview = el('pre', '', 'ai-stream');
     preview.hidden = true;
     const runs = (await storage.get(key))[key] ?? [];
-    const persisted=new WeakMap(runs.map(run=>[run,JSON.stringify(run)]));
+    // Chrome may reorder object keys on storage round trips. Keep the conflict
+    // check independent of property order and of serialization of undefined.
+    const signature=record=>record.revision??JSON.stringify(record);
+    const persisted=new WeakMap(runs.map(run=>[run,signature(run)]));
     let pendingSave = Promise.resolve();
     function persist(run) {
+      run.revision=crypto.randomUUID();
       const snapshot=structuredClone(run);
       pendingSave=pendingSave.catch(()=>{}).then(()=>navigator.locks.request('tweetverse-benchmark-results',async()=>{
         const stored=(await storage.get(key))[key]??[];
         const expected=persisted.get(run);
-        const index=expected===undefined?-1:stored.findIndex(item=>JSON.stringify(item)===expected);
+        const index=expected===undefined?-1:stored.findIndex(item=>signature(item)===expected);
         if(expected!==undefined&&index===-1)throw Error('This benchmark changed elsewhere. Reopen Compare models before editing.');
         if(index<0)stored.unshift(snapshot);
         else stored[index]=snapshot;
         await storage.set({[key]:stored});
-        persisted.set(run,JSON.stringify(snapshot));
+        persisted.set(run,signature(snapshot));
       }));
       return pendingSave;
     }
@@ -127,7 +134,7 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
       const selected = selectors.map(select => usable.find(option => runtimeModelId(option.target) === select.value));
       const chosen = selected.map(option => option?.target);
       if (chosen.some(target => !target)) return;
-      if(chosen[0].provider===chosen[1].provider&&chosen[0].model===chosen[1].model){feedback.textContent='Choose two different model IDs.';return;}
+      if(chosen[0].provider===chosen[1].provider&&targetOrigin(chosen[0])===targetOrigin(chosen[1])&&chosen[0].model===chosen[1].model){feedback.textContent='Choose two different model IDs.';return;}
       const mode=taskMode.value;
       const controller = new AbortController();
       active = controller;
@@ -136,11 +143,8 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
       selectors.forEach(select => select.disabled = true);
       taskMode.disabled=true;
       try {
-        const origins = [...new Set(chosen.map(target => {
-          const origin = new URL(target.credentialSource === 'environment' ? 'http://127.0.0.1:43127' : targetOrigin(target));
-          return origin.protocol + '//' + origin.hostname + '/*';
-        }))];
-        if (!await api.permissions.request({origins})) throw Error('Allow model access before testing.');
+        const origins=[...new Set(chosen.map(t=>permissionFor(t,api)).filter(Boolean))];
+        if (origins.length && !await api.permissions.request({origins})) throw Error('Allow model access before testing.');
         const fresh = await load();
         if (fresh.config.enabled === false) throw Error('Enable AI features first.');
         const credentials = selected.map(option => verifyRuntimeModel(option, fresh.config, fresh.keys));
@@ -197,7 +201,7 @@ export function createBenchmark({dialog, body, load, api, button, field, status}
     });
     const exportJson=button('Export detailed evidence (JSON)',()=>downloadEvidence('session-2-evidence.json',{version:1,fixtures:cases,topicPaths:paths,comparisons:runs}));
     body.replaceChildren(el('p','Six identical tasks per model. Review whether each response is accurate and follows the expected topic decision. Failed requests remain failures. Measurements include validation retries and topic comparisons.'),
-      field('First model',selectors[0]),field('Second model',selectors[1]),field('Task',taskMode),runButton,cancel,feedback,preview,result,download,exportJson);
+      field('First model',selectors[0]),moreModels(selectors[0],usable),field('Second model',selectors[1]),moreModels(selectors[1],usable),field('Task',taskMode),runButton,cancel,feedback,preview,result,download,exportJson);
     if (usable.length < 2) feedback.textContent = 'Load a provider model catalogue or configure two usable models in AI Providers first.';
     render();
     dialog.showModal();

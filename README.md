@@ -1,6 +1,50 @@
-# Tweetverse 1.26.0
+# Tweetverse 1.31.0
 
-A Chrome reading feed for useful posts and threads from the people you follow.
+A personal X knowledge library for collecting, organizing and rediscovering posts and bookmarks. See the [product vision and change review](PRODUCT-VISION.md).
+
+## Assignment 3 · Personal research agent
+
+Open **Curate with AI** from the shelf. Start with the current collection or choose **Organize my saved bookmarks**. The agent searches stored posts, reads threads, checks saved matches and suggests topics or a reading list. You choose which changes to apply. Search by an account category and a parent topic to rediscover saved posts even when their text lacks those words.
+
+The extension validates one action per model turn and sends the full conversation and tool results into the next turn. Expand a step to inspect the request and response. **Run history & evidence** keeps past runs locally. **Export agent log** downloads JSON. Review it before sharing because it can include private posts. Cloud models receive the goal and tool results. Curation itself makes no X requests.
+
+[Assignment 3 evidence, tools and results](benchmarks/assignment3/README.md) · [Product requirements](benchmarks/assignment3/requirements.md)
+
+## AI Providers
+
+Open **AI Providers → Connections**. Saved installations reopen at Models. Use **Add provider** to switch connection type.
+
+| Connection | Setup |
+|---|---|
+| Local server | Start Ollama with a model installed and select Load models. The preset address is http://localhost:11434. No API key or pairing required. |
+| Custom provider | Enter the API base, for example http://127.0.0.1:1234/v1 for local LM Studio. Choose a name and enter the provider’s own key for HTTPS servers. Local keys are optional. |
+| Direct API key | Select OpenAI, Gemini or OpenRouter. A browser-stored key works independently of the companion. |
+| Use keys from your Mac | Start the companion from a shell with your provider environment variables and TWEETVERSE_AI_BRIDGE_TOKEN. Pair this browser once with the separate token. Check Mac environment requests only three presence flags. It cannot validate billing or model access. |
+
+**Load models** reads the server list. Select a model, check **Use as default** and choose **Test & save**. If a server cannot list models, enter a custom ID and test it directly. For Ollama origin errors, allow the specific installed extension origin in OLLAMA_ORIGINS and restart the server. The extension ID appears under chrome://extensions in developer mode.
+
+**More models** searches saved targets and cached catalogues in Analyze, Chat, Suggest topic, Curate with AI and both Compare selectors. Switching here leaves the default unchanged. A model can be listed but still fail a particular task. Choose Refresh models in setup after installing or removing local models. When switching providers, the new provider receives the data for that action, including recent chat context where relevant.
+
+Custom servers must implement OpenAI-compatible GET /models and streaming POST /chat/completions for discovery and chat respectively. Discovery is optional with a manual model ID. Models must follow the JSON instructions. Enter a base path including the API version, without the endpoint. Cross-origin HTTPS servers that accept browser requests work directly. If one blocks browser access, run `node allow-provider.mjs https://your-provider.example` with the actual host from the unpacked folder. This adds just that host to the optional permissions. Reload the extension and allow the prompt on connection. No wildcard access is added. The helper is only needed for that installation and host.
+
+For an offline browser check with Playwright and its Chromium installed, run `node tests/provider-browser.cjs`. The test creates a disposable extension copy with loopback access for simulated servers and uses a separate browser profile.
+
+Before uninstalling, open **AI Providers → Import & export → Export as**. Choose Encrypted JSON or Plain JSON and download it. Save the file outside the extension folder. Select it in the restore area, unlock it, verify the model count and default, then choose **Cancel**. Keep the password separately.
+
+After reinstalling, choose **AI Providers → Restore AI settings from a backup**. Choose the same format under **Restore from**, select your file, unlock it if prompted and choose **Restore AI settings**. Check Connections for local variables and grant any requested Chrome permissions when connecting. Older plain JSON without credentials requires re-pairing and re-entering direct keys on a fresh installation.
+
+Run `node companion/server.mjs` in the repository with your existing environment variables. Restart an older companion to enable the status check. Open **AI Providers → Connections**. If prompted, pair the browser once using TWEETVERSE_AI_BRIDGE_TOKEN. A paired installation checks only the presence of supported variables. Choose **Use OpenAI** to select an environment model. **Test & save** verifies the model with a small provider request which may be billed.
+
+**Models** reopens your saved default. Select **Load models** to fetch an available list or **Refresh models** to update it. Pick a model, choose **Use as default** if needed, then **Test & save**. A successful standalone **Test connection** changes the main action to **Save changes**. Renaming or changing defaults reuses the successful test. Changing the model, provider, credential source, browser key or local endpoint requires verification. The last test time describes a past result. Use **Test again** after rotating a system key or changing access at your provider.
+
+**Import & export** restores files and offers two backup formats.
+
+| Download | Browser API keys and pairing token | System environment keys |
+|---|---|---|
+| Plain JSON | Readable by anyone with the file, requires confirmation | Variable names only |
+| Encrypted JSON | Included under your backup password | Variable names only |
+
+Keep private backups out of Git and shared folders. Restoring on another computer requires the same provider environment variables. Update pairing if that companion has a different token.
 
 ## Assignment — Session 2 measured results
 
@@ -165,7 +209,7 @@ The Organize panel has separate account-category and post-topic trees, live sear
 
 Open AI Providers when enabling AI. Use the masked key field, import a local JSON or .env file, or use an environment credential. JSON imports support targets with provider, model, displayName, optional id, apiKey or apiKeyEnv, optional baseUrl (Ollama), and top-level defaultId and autoTag. Import displays model metadata and credential presence only. Use Remove credential to disconnect a target, or Remove model to delete it and its local credential. Imported secrets are stored in browser extension local storage; they are not encrypted by Tweetverse. Protect the browser profile and the original import file.
 
-For system environment credentials, launch the companion with OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY in its environment plus a randomly generated TWEETVERSE_AI_BRIDGE_TOKEN of at least 32 printable characters. On macOS or Linux, generate a token with `openssl rand -hex 32`, set it privately, then run `node companion/server.mjs`. In AI Providers → System environment setup, save the same token. Select System environment via companion for each model. The companion forwards streamed requests to the fixed provider endpoint and does not return the provider key to the extension. Removing a browser credential does not revoke the provider key. Stop the companion or rotate its token to revoke bridge access.
+For system environment credentials, launch the companion with OPENAI_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY in its environment plus a randomly generated TWEETVERSE_AI_BRIDGE_TOKEN of at least 32 printable characters. On macOS or Linux, generate a token with `openssl rand -hex 32`, set it privately, then run `node companion/server.mjs`. In AI Providers → Connections → Pair this browser, save the same token. Select System environment via companion for each model. The companion forwards streamed requests to the fixed provider endpoint and does not return the provider key to the extension. Removing a browser credential does not revoke the provider key. Stop the companion or rotate its token to revoke bridge access.
 
 The local bridge listens on loopback, checks the pairing token and restricts provider destinations and environment variable names. No API keys or pairing tokens are included in distributed builds. Masked browser storage is accessible to software with access to the browser profile; system environment mode keeps provider keys outside that profile.
 
@@ -183,31 +227,31 @@ To verify live OpenAI integration on the machine where OPENAI_API_KEY is availab
 
 ## 1.14.0 — Live model catalogue and sorting
 
-Choose provider and credential, then **Connect & load models**. When revisiting an existing configuration with granted host access, the catalogue refreshes automatically. Gemini pages are combined, OpenRouter returns supported text models and live token rates, and Ollama returns installed model sizes. OpenAI returns the API account's text-model IDs. Use search, choose a model, and mark it default.
+Choose provider and credential, then **Load models**. Reopening uses saved models locally. Choose **Refresh models** for an updated list. Gemini pages are combined, OpenRouter returns supported text models and live token rates, and Ollama returns installed model sizes. OpenAI returns the API account's text-model IDs. Use search, choose a model, and mark it default.
 
 Sort by estimated cost (1,000 input and 300 output tokens), input price, output price, published capability tier, measured task success, measured median latency, or local model size, in either direction. Unknown rates and unmeasured values sort last. Capability tiers are a coarse published model positioning classification; use Compare Models for actual task accuracy and speed. Published rate snapshots are dated 2026-12-19 and reference the official provider pricing pages. OpenRouter rates come from its catalogue API. Ollama has zero API cost and consumes machine resources.
 
 
 ## 1.15.0 — Direct API authentication and verification
 
-Manual and imported credentials connect straight to the selected provider. The optional companion is used only for environment-backed targets. Open AI Providers, select Direct API key, enter or replace the key, choose a model and click **Test & save**. The exact credential is validated using a minimal streamed JSON response and saved only after success. Test only is available for diagnostics without changing the stored configuration. Authentication errors identify the failing endpoint and never reproduce the upstream error message or key. OpenAI 401 errors offer a shortcut to its credential editor.
+Manual and imported credentials connect straight to the selected provider. The optional companion is used only for environment-backed targets. Open AI Providers, select Direct API key, enter or replace the key, choose a model and click **Test & save**. The exact credential is validated using a minimal streamed JSON response and saved only after success. Test connection is available for diagnostics without changing the stored configuration. Authentication errors identify the failing endpoint and never reproduce the upstream error message or key. OpenAI 401 errors offer a shortcut to its credential editor.
 
 The complete direct path is exercised in deterministic automated tests. Run `node benchmarks/session-2/verify-live.mjs` from the extracted source directory to verify discovery and all three workflows using a locally configured OpenAI key. No companion is required for that diagnostic.
 
 
 ## 1.16.0 — Persistent model catalogue
 
-On first setup, enter a direct API key and use Test & save. Tweetverse requests the provider catalogue, selects an available economical model if the preset is unavailable, validates a streamed JSON response, and saves the credential and model. Model lists are cached in browser local storage by provider, endpoint, credential scope and a SHA-256 fingerprint of the credential. Revisiting the settings or configuring another model with the same credential reuses the saved catalogue. Refresh from provider explicitly fetches a new list. Failed discovery never replaces a successful saved list. The cache retains up to 20 recent catalogues and stores no raw credentials. Manual/JSON/dotenv setup requires no companion.
+On first setup, enter a direct API key and use Test & save. Tweetverse requests the provider catalogue, selects an available economical model if the preset is unavailable, validates a streamed JSON response, and saves the credential and model. Model lists are cached in browser local storage by provider, endpoint, credential scope and a SHA-256 fingerprint of the credential. Revisiting the settings or configuring another model with the same credential reuses the saved catalogue. Refresh models explicitly fetches a new list. Failed discovery never replaces a successful saved list. The cache retains up to 20 recent catalogues and stores no raw credentials. Manual/JSON/dotenv setup requires no companion.
 
 Live API verification still requires provider access from the installed extension or the included local diagnostic.
 
 ## 1.17.0 — Portable AI backup
 
-Use AI Providers → Export models & catalogues before removing the extension or loading it with a different browser extension ID. Import the generated JSON using Import configuration on the new installation. The backup includes configured model names, IDs, default and auto-tag preference plus saved provider model lists and pricing metadata. It excludes credentials, bridge tokens and credential fingerprints. Imported catalogues can be used offline and are marked imported until refreshed; enter keys again and use Test & save to validate actual access.
+Use AI Providers → Import & export → Export as → Plain JSON before removing the extension or loading it with a different browser extension ID. Import the generated JSON using Restore a backup on the new installation. The backup includes configured model names, IDs, default and auto-tag preference plus saved provider model lists and pricing metadata. Plain JSON includes browser credentials and the pairing token in readable text. Imported catalogues can be used offline and are marked imported until refreshed; enter keys again and use Test & save to validate actual access.
 
 ## 1.18.0 — Encrypted credential backup
 
-AI Providers → Export encrypted backup (includes keys) creates a password-protected JSON file containing saved models, default model, auto-tag preference, catalogues, locally stored cloud API credentials and the optional local pairing token. Encryption uses AES-256-GCM with a random salt, random IV and PBKDF2-SHA256 with 600,000 iterations. Keep the password separately. Import configuration → select the encrypted file → enter password → Unlock & preview → Import models. Wrong passwords and altered ciphertext are rejected. Keys are never shown in the preview. Environment-variable keys remain in the system environment and are not exportable by the browser; their references are preserved. The ordinary export continues to omit credentials.
+AI Providers → Import & export → Export as creates a password-protected JSON file containing saved models, default model, auto-tag preference, catalogues, locally stored cloud API credentials and the optional local pairing token. Encryption uses AES-256-GCM with a random salt, random IV and PBKDF2-SHA256 with 600,000 iterations. Keep the password separately. Restore a backup → select the encrypted file → enter password → Unlock & preview → Import models. Wrong passwords and altered ciphertext are rejected. Keys are never shown in the preview. Environment-variable keys remain in the system environment and are not exportable by the browser; their references are preserved. Current plain JSON exports include browser credentials after confirmation.
 
 ## 1.19.0 — Per-tweet AI history and same-provider comparisons
 

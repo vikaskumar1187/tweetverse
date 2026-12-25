@@ -54,6 +54,7 @@ const emptyMessages = {
 let aiWorkspace;
 const ai = () => aiWorkspace ??= createAiWorkspace(() => postTopics);
 $('#open-ai-settings').addEventListener('click', () => ai().settings());
+$('#open-curator').addEventListener('click',()=>ai().curator(()=>({records,paths:postTopics,owner:xOwner,people,visible,view:titles[view]})));
 $('#open-benchmark').addEventListener('click', () => ai().benchmark());
 
 function report(error) {

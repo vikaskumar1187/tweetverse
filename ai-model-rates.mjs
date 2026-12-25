@@ -7,6 +7,7 @@ export const rateSources = {
 
 const published = {
   openai: {
+    'gpt-4.1-mini': {input:0.40,output:1.60,cached:0.10,tier:1},
     'gpt-6-luna': {input:0.10, output:0.50, cached:0.01, tier:1},
     'gpt-5.4-nano': {input:0.20, output:1.25, cached:0.02, tier:1},
     'gpt-5.4-mini': {input:0.75, output:4.50, cached:0.075, tier:2},

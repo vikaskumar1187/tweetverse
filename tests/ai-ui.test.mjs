@@ -32,12 +32,14 @@ test('AI settings and runtime model switching preserve shared chat and independe
   mock('navigator',{locks:{request:async(_name,fn)=>fn()}});
   let config={'ai:config':{targets:[{id:'old',provider:'openai',model:'gpt-6-luna',displayName:'OpenAI'}],defaultId:'old'},'ai:credentials':{old:'wrong-key','bridge-token':'bridge-key'}};
   const requests=[];
+  const network=[];
   const modelCalls=[];
   let injectConcurrentBenchmark=false;
   let topicMode='review';
   let blockFetch=false, blockedSignal;
   mock('chrome',{storage:{local:{get:async keys=>structuredClone(keys==null?config:Object.fromEntries((Array.isArray(keys)?keys:[keys]).map(key=>[key,config[key]]))),set:async changes=>{Object.assign(config,structuredClone(changes));}}},permissions:{contains:async()=>false,request:async request=>{requests.push(request);return true;}}});
   mock('fetch',async(url,options)=>{
+    network.push(url);
     assert.ok(url==='https://api.openai.com/v1/chat/completions'||url==='https://api.openai.com/v1/models');
     assert.equal(options.headers.Authorization,'Bearer good-key');
     if(url.endsWith('/models'))return Response.json({data:[{id:'gpt-6-luna'},{id:'gpt-5.4-nano'}]});
@@ -62,15 +64,54 @@ test('AI settings and runtime model switching preserve shared chat and independe
   workspace.settings();
   await wait(()=>find(body,node=>node.textContent==='Test & save'));
   const dialog=find(body,node=>node.tagName==='dialog'&&node.open);
+  const modelsTab=find(dialog,node=>node.textContent==='Models');
+  const backupTab=find(dialog,node=>node.textContent==='Import & export');
+  assert.ok(find(dialog,node=>node.textContent==='OPENAI_API_KEY'));
+  backupTab.click();
+  assert.equal(backupTab.attributes['aria-pressed'],'true');
+  const format=find(dialog,node=>node.textContent==='Export as').children[0];
+  assert.equal(format.value,'encrypted');
+  format.value='plain';
+  format.dispatchEvent(new Event('change'));
+  assert.ok(find(dialog,node=>node.textContent==='Download plain JSON'));
+  assert.ok(find(dialog,node=>node.textContent==='Download encrypted backup'));
+  modelsTab.click();
+  assert.equal(modelsTab.attributes['aria-pressed'],'true');
   const form=find(dialog,node=>node.tagName==='form');
   const key=find(form,node=>node.type==='password');
   assert.ok(key);
   key.value='"good-key"';
+  key.dispatchEvent(new Event('input'));
+  find(form,node=>node.textContent==='Test connection').click();
+  await wait(()=>find(form,node=>node.textContent==='Save changes'));
+  assert.equal(config['ai:credentials'].old,'wrong-key');
+  assert.equal(network.length,2);
   form.dispatchEvent(new Event('submit',{cancelable:true}));
   await wait(()=>config['ai:credentials'].old==='good-key');
   assert.equal(config['ai:config'].defaultId,'old');
   assert.equal(config['ai:credentials']['bridge-token'],'bridge-key');
   assert.deepEqual(requests,[{origins:['https://api.openai.com/*']}]);
+  await wait(()=>find(dialog,node=>node.textContent==='Refresh models'));
+  assert.equal(network.length,2,'save after testing makes no further requests');
+  const verifiedAt=config['ai:config'].targets[0].verifiedAt;
+  assert.ok(Date.parse(verifiedAt));
+  dialog.close();
+  workspace.settings();
+  await wait(()=>find(dialog,node=>node.textContent==='Refresh models'));
+  const savedForm=find(dialog,node=>node.tagName==='form');
+  assert.ok(find(savedForm,node=>node.textContent==='Save changes'));
+  assert.equal(network.length,2,'reopening reads the saved catalogue locally');
+  const display=find(savedForm,node=>node.textContent==='Display name').children[0];
+  display.value='My saved model';
+  savedForm.dispatchEvent(new Event('submit',{cancelable:true}));
+  await wait(()=>config['ai:config'].targets[0].displayName==='My saved model');
+  await wait(()=>find(dialog,node=>node.textContent==='Refresh models'));
+  assert.equal(network.length,2,'renaming reuses verification');
+  assert.equal(config['ai:config'].targets[0].verifiedAt,verifiedAt);
+  const nextKey=find(find(dialog,node=>node.tagName==='form'),node=>node.type==='password');
+  nextKey.value='changed-key';
+  nextKey.dispatchEvent(new Event('input'));
+  assert.ok(find(dialog,node=>node.textContent==='Test & save'));
   dialog.close();
   await workspace.open({id:'tweet'},'A sample tweet');
   const analyzer=find(body,node=>node.tagName==='dialog'&&node.open);
@@ -153,4 +194,110 @@ test('AI settings and runtime model switching preserve shared chat and independe
   await wait(()=>!oldRun.disabled);
   assert.ok(find(tagging,node=>node.textContent==='Go concurrency'));
 
+});
+
+test('curator logs every turn but edits the library only after approval',async t=>{
+  const {openCurator}=await import('../curator-ui.mjs');
+  const {demoLibrary}=await import('../benchmarks/assignment3/fixtures.mjs');
+  const library=demoLibrary();
+  const body=new Element('div'),dialog=new Element('dialog');
+  const target={provider:'openai',model:'gpt-4.1-mini',id:'env',displayName:'Environment',credentialSource:'environment'};
+  const writes=[],requests=[];
+  const data={'post:103':library.records[2]};
+  function mock(name,value){
+    const prior=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+    t.after(()=>prior?Object.defineProperty(globalThis,name,prior):delete globalThis[name]);
+  }
+  mock('document',{createElement:tag=>new Element(tag)});
+  mock('Option',class extends Element{constructor(label,value){super('option');this.textContent=label;this.value=value;}});
+  mock('navigator',{locks:{request:async(_,fn)=>fn()}});
+  mock('chrome',{permissions:{request:async()=>true},storage:{local:{get:async()=>data,set:async changes=>writes.push(changes)}}});
+  const actions=[{name:'search_tweets',query:'AI',author:'',since:'',through:''},
+    {name:'check_saved_tweets',ids:['103']},
+    {name:'finish',summary:'One result',picks:[{id:'103',reason:'Tools',topic:''}]}];
+  mock('fetch',async(url,options)=>{
+    assert.equal(url,'http://127.0.0.1:43127/ai/stream');
+    assert.equal(options.headers.Authorization,'Bearer paired-test');
+    requests.push(JSON.parse(options.body));
+    const content=JSON.stringify({purpose:'Inspect',action:actions.shift()});
+    return new Response('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\ndata: [DONE]\n\n');
+  });
+  await openCurator({panel:()=>({body,dialog}),load:async()=>({config:{targets:[target],defaultId:'env'},keys:{'bridge-token':'paired-test'}}),snapshot:()=>library});
+  find(body,n=>n.attributes?.['aria-label']==='Search source').value='feed';
+  await find(body,n=>n.textContent==='Run agent').onclick();
+  assert.equal(requests.length,3);
+  assert.equal(JSON.parse(requests[2].prompt).history.length,2);
+  assert.ok(writes.length>0);
+  assert.ok(writes.every(change=>Object.keys(change).every(key=>key.startsWith('ai:agent-run:'))));
+  const evidence=Object.values(writes.at(-1))[0];
+  assert.equal(evidence.log.length,3);
+  assert.equal(evidence.metrics.successful,2);
+  assert.equal(evidence.log[2].prompt,requests[2].prompt);
+  assert.ok(!JSON.stringify(evidence).includes('paired-test'));
+  const save=find(body,n=>n.textContent==='Save to My Feed');
+  const actionsBar=find(body,n=>n.children?.includes(save));
+  actionsBar.querySelectorAll=()=>actionsBar.children;
+  await save.onclick();
+  assert.equal(writes.find(item=>item['post:103'])['post:103'].disposition,'liked');
+  assert.equal(Object.values(writes.at(-1))[0].actions[0].action,'save');
+  assert.equal(save.disabled,true);
+});
+
+for(const format of ['encrypted','plain'])test('fresh install previews and restores '+format+' AI settings without provider requests',async t=>{
+  function mock(name,value){
+    const prior=Object.getOwnPropertyDescriptor(globalThis,name);
+    Object.defineProperty(globalThis,name,{value,configurable:true,writable:true});
+    t.after(()=>prior?Object.defineProperty(globalThis,name,prior):delete globalThis[name]);
+  }
+  const body=new Element('body');
+  mock('document',{body,createElement:tag=>new Element(tag)});
+  mock('Option',class extends Element{constructor(label,value){super('option');this.textContent=label;this.value=value;}});
+  mock('navigator',{locks:{request:async(_,fn)=>fn()}});
+  const state={'post:42':{note:'Leave untouched'}};
+  const local={get:async()=>structuredClone(state),set:async data=>Object.assign(state,structuredClone(data))};
+  mock('chrome',{storage:{local},permissions:{contains:async()=>false}});
+  let requests=0;
+  mock('fetch',async()=>{requests++; throw Error('Offline');});
+  const {createAiWorkspace}=await import('../ai-ui.mjs?restore-test='+format);
+  const {exportEncryptedBackup,exportWithCredentials,scopeFor,portableKey}=await import('../ai-backup.mjs');
+  const target={id:'one',displayName:'Saved OpenAI',provider:'openai',model:'gpt-4.1-mini',credentialSource:'environment'};
+  const direct={id:'two',displayName:'Other model',provider:'gemini',model:'gemini-2.5-flash'};
+  const catalogue={[scopeFor(target)]:{models:[{id:target.model,name:'Mini'}]}};
+  const keys={'bridge-token':'t'.repeat(40),two:'fake-direct-key'};
+  const password='temporary test password';
+  const backup=await (format==='encrypted'?exportEncryptedBackup:exportWithCredentials)({get:async()=>({[portableKey]:catalogue})},
+    {targets:[target,direct],defaultId:'one',enabled:true,autoTag:false},keys,password);
+  const workspace=createAiWorkspace(()=>[]);
+  workspace.settings();
+  const lookup=text=>find(body,n=>n.textContent===text);
+  await wait(()=>lookup('Restore AI settings from a backup'));
+  lookup('Restore AI settings from a backup').click();
+  const file=find(body,n=>n.type==='file');
+  const source=lookup('Restore from').children[0];
+  source.value=format==='encrypted'?'plain':'encrypted';
+  file.files=[{name:'backup.json',text:async()=>JSON.stringify(backup)}];
+  file.dispatchEvent(new Event('change'));
+  await wait(()=>lookup(format==='encrypted'?'This file is encrypted. Choose Encrypted JSON.':'Expected encrypted JSON. For an unencrypted backup, choose Plain JSON.'));
+  assert.equal(state['ai:config'],undefined);
+  source.value=format;
+  source.dispatchEvent(new Event('change'));
+  if(format==='encrypted'){
+  await wait(()=>!lookup('Unlock & preview').hidden);
+  lookup('Backup password (encrypted files only)').children[0].value=password;
+  lookup('Unlock & preview').click();
+  }else assert.equal(lookup('Unlock & preview').hidden,true);
+  for(let i=0;i<200&&!lookup('Backup verified · No changes made yet.');i++)await new Promise(r=>setTimeout(r,10));
+  assert.ok(lookup('Backup verified · No changes made yet.'));
+  assert.deepEqual(Object.keys(state),['post:42']);
+  assert.ok(lookup('Default model · Saved OpenAI'));
+  find(body,n=>n.tagName==='button'&&n.textContent==='Restore AI settings').click();
+  await wait(()=>state['ai:config']);
+  assert.equal(state['ai:config'].defaultId,'one');
+  assert.equal(state['ai:config'].autoTag,false);
+  assert.deepEqual(state['ai:config'].targets,[target,direct]);
+  assert.deepEqual(state['ai:credentials'],keys);
+  assert.equal(state[portableKey][scopeFor(target)].models[0].id,target.model);
+  assert.equal(state['post:42'].note,'Leave untouched');
+  assert.equal(requests,0);
 });

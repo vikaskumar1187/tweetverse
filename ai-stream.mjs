@@ -4,7 +4,12 @@ import {targetOrigin} from './ai-config.mjs';
 
 export function requestFor(target, key, prompt, schema, schemaName) {
   const origin = targetOrigin(target);
-  const messages = [{role: 'user', content: prompt}];
+  const messages = [{role:'user',content:target.provider==='openrouter' && schemaName==='curator'?
+    prompt+'\nReturn only JSON matching this schema: '+JSON.stringify(schema):prompt}];
+  if(target.provider==='custom')return {
+    url:origin+'/chat/completions',headers:key?{Authorization:'Bearer '+key}:{},
+    body:{model:target.model,stream:true,messages:[{role:'user',content:prompt+'\nReturn only JSON matching this schema: '+JSON.stringify(schema)}]}
+  };
   if (target.provider === 'ollama') return {
     url: origin + '/api/chat', headers: {}, ndjson: true,
     body: {model: target.model, messages, stream: true, format: schema}

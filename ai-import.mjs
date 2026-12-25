@@ -43,7 +43,7 @@ export function parseImport(text, filename, {maxBytes=256*1024,maxTargets=100}={
     if (typeof id !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/u.test(id) || ['constructor','prototype','__proto__','bridge-token'].includes(id) || ids.has(id)) throw new Error('Duplicate or invalid model ID.');
     ids.add(id);
     const target = validateTarget({id, provider: raw.provider, model: raw.model,
-      displayName: raw.displayName ?? raw.model, baseUrl: raw.baseUrl});
+      displayName: raw.displayName ?? raw.model, baseUrl: raw.baseUrl,providerName:raw.providerName});
     const identity = [target.provider, target.model, target.baseUrl ?? '', target.displayName.toLowerCase()].join('|');
     if (identities.has(identity)) throw new Error('Duplicate model configuration in import.');
     identities.add(identity);
@@ -72,7 +72,7 @@ export function applyImport(config, credentials, imported, replace) {
     const existing = config.targets.find(item => item.id === target.id ||
       (item.provider === target.provider && item.model === target.model && item.baseUrl === target.baseUrl && item.displayName === target.displayName));
     if (existing && existing.id !== target.id) throw new Error('A matching target already exists. Edit it or import with its existing ID.');
-    if (existing && existing.provider !== target.provider) delete credentials[target.id];
+    if (existing && (existing.provider !== target.provider || existing.baseUrl!==target.baseUrl)) delete credentials[target.id];
     if (target.credentialSource === 'environment' || target.provider === 'ollama') delete credentials[target.id];
     else if (Object.hasOwn(imported.keys, target.id)) credentials[target.id] = imported.keys[target.id];
     config.targets = existing ? config.targets.map(item => item.id === target.id ? target : item) : [...config.targets, target];

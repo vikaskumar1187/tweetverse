@@ -1,3 +1,4 @@
+import {keyOptional} from './ai-config.mjs';
 // Credential normalization is deliberately local; never log the original value.
 export function normalizeCredential(value) {
   if (typeof value !== 'string') return '';
@@ -24,6 +25,7 @@ export function credentialFor(target, keys) {
 export function requireCredential(target, value) {
   if (target.provider === 'ollama') return '';
   const normalized = normalizeCredential(value);
+  if (!normalized && keyOptional(target))return '';
   if (!validCredential(normalized)) throw Error(target.credentialSource === 'environment' ?
     'Configure the local bridge pairing token in AI Providers.' : 'Enter a valid provider API key in AI Providers.');
   return normalized;

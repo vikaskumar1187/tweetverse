@@ -19,6 +19,7 @@ export const modelPresets = {
     {id:'google/gemini-2.5-flash-lite', name:'Gemini 2.5 Flash Lite'},
     {id:'openai/gpt-5.4-nano', name:'GPT-5.4 Nano'}
   ],
+  custom: [],
   ollama: [
     {id:'qwen2.5:3b', name:'Qwen 2.5 3B'},
     {id:'llama3.2:3b', name:'Llama 3.2 3B'},
@@ -33,6 +34,7 @@ export function modelListRequest(target, key) {
     body:JSON.stringify({provider:target.provider})
   };
   const origin = targetOrigin(target);
+  if(target.provider==='custom')return {url:origin+'/models',headers:key?{Authorization:'Bearer '+key}:{}};
   if (target.provider === 'ollama') return {url:origin+'/api/tags'};
   if (target.provider === 'gemini') return {url:origin+'/v1beta/models?pageSize=100',headers:{'x-goog-api-key':key}};
   return {url:origin+(target.provider === 'openrouter'?'/api/v1/models':'/v1/models'),

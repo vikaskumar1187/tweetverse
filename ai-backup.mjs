@@ -67,7 +67,12 @@ export function parseBackup(text){
     if(scopeFor(target)!==entry.scope)throw Error('Invalid backup endpoint.');
     catalogues[entry.scope]=safeCatalogue(entry);
   }
-  return {config,catalogues};
+  const restored={config,catalogues};
+  if(raw.bridgeToken!==undefined){
+    if(typeof raw.bridgeToken!=='string'||raw.bridgeToken.length<32||raw.bridgeToken.length>4096||/[^\x21-\x7e]/u.test(raw.bridgeToken))throw Error('Invalid bridge credential.');
+    restored.bridgeToken=raw.bridgeToken;
+  }
+  return restored;
 }
 
 const encryptedFormat='tweetverse-ai-encrypted-backup';
@@ -82,7 +87,7 @@ async function passwordKey(password,salt,usage){
     {name:'AES-GCM',length:256},false,[usage]);
 }
 
-export async function exportEncryptedBackup(storage,config,keys,password){
+export async function exportWithCredentials(storage,config,keys){
   const backup=await exportBackup(storage,config,keys);
   for(const target of backup.targets){
     const original=config.targets.find(item=>item.id===target.id);
@@ -91,6 +96,12 @@ export async function exportEncryptedBackup(storage,config,keys,password){
     if(secret)target.apiKey=secret;
   }
   if(typeof keys['bridge-token']==='string'&&keys['bridge-token'])backup.bridgeToken=keys['bridge-token'];
+  if(new TextEncoder().encode(JSON.stringify(backup,null,2)).length>maxBackupFileBytes)throw Error('Backup exceeds the supported file size.');
+  return backup;
+}
+
+export async function exportEncryptedBackup(storage,config,keys,password){
+  const backup=await exportWithCredentials(storage,config,keys);
   const plaintext=new TextEncoder().encode(JSON.stringify(backup));
   if(plaintext.length>maxPlaintextBytes)throw Error('Encrypted backup exceeds the supported export size. Remove unused model catalogues before exporting.');
   const salt=crypto.getRandomValues(new Uint8Array(16));
@@ -115,10 +126,6 @@ export async function decryptBackup(envelope,password){
   }catch{throw Error('Could not unlock backup. Check the password or file integrity.');}
   const restored=parseBackup(JSON.stringify(raw));
   if(!restored)throw Error('Invalid backup contents.');
-  if(raw.bridgeToken!==undefined){
-    if(typeof raw.bridgeToken!=='string'||raw.bridgeToken.length<32||raw.bridgeToken.length>4096||/[^\x21-\x7e]/u.test(raw.bridgeToken))throw Error('Invalid bridge credential.');
-    restored.bridgeToken=raw.bridgeToken;
-  }
   restored.encrypted=true;
   return restored;
 }
